@@ -16,30 +16,48 @@ class CharTimes(dict):
     matched = 1.0
 
 
+QUOTES = set("“”‘’「」『』《》（）()")
+
+
 def strip_punct(s):
     return "".join(c for c in s if c not in PUNCT)
 
 
+def strip_all(s):
+    """连引号、括号一起去掉（快剪字幕上画面用）。"""
+    return "".join(c for c in s if c not in PUNCT and c not in QUOTES)
+
+
+def load_words(transcript_path):
+    """转录里的词：[{text, start, end, type}, ...]。"""
+    j = json.loads(Path(transcript_path).read_text(encoding="utf-8"))
+    return [w for w in j.get("words", []) if w.get("type") == "word" and strip_punct(w.get("text", ""))]
+
+
 def build_char_times(transcript_path, user_text):
     """返回 {USER_TEXT 里的字符下标: 时间}（标点不在里面）。"""
-    j = json.loads(Path(transcript_path).read_text(encoding="utf-8"))
-    words = [w for w in j.get("words", []) if w.get("type") == "word"]
+    words = load_words(transcript_path)
     asr = []
-    for w in words:
+    for wi, w in enumerate(words):
         txt = strip_punct(w.get("text", ""))
         if not txt:
             continue
         n = len(txt)
         for i, c in enumerate(txt):
-            asr.append((c, w["start"] + (w["end"] - w["start"]) * i / n))
-    a = "".join(c for c, _ in asr)
+            asr.append((c, w["start"] + (w["end"] - w["start"]) * i / n, wi))
+    a = "".join(c for c, _, _ in asr)
     user_idx = [i for i, c in enumerate(user_text) if c not in PUNCT]
     b = "".join(user_text[i] for i in user_idx)
     sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
     times = [None] * len(user_idx)
+    word_of = [-1] * len(user_idx)
     for blk in sm.get_matching_blocks():
         for k in range(blk.size):
             times[blk.b + k] = asr[blk.a + k][1]
+            word_of[blk.b + k] = asr[blk.a + k][2]
+    for i in range(1, len(word_of)):            # 没对上的字跟在前一个字所在的词后面
+        if word_of[i] < 0:
+            word_of[i] = word_of[i - 1]
     known = [i for i, t in enumerate(times) if t is not None]
     if not known:
         raise ValueError("转录和字幕一个都对不上：%s" % transcript_path)
@@ -62,6 +80,7 @@ def build_char_times(transcript_path, user_text):
         else:
             i += 1
     out = CharTimes({user_idx[i]: times[i] for i in range(len(user_idx))})
+    out.word_of = {user_idx[i]: word_of[i] for i in range(len(user_idx))}
     out.matched = len(known) / max(1, len(times))
     return out
 
@@ -96,5 +115,5 @@ def build_subtitles(ct, user_text, cues):
         en = max(ct[idxs[k][-1]] + 0.35, st + 0.5)
         if k + 1 < len(spans) and idxs[k + 1]:
             en = min(en, ct[idxs[k + 1][0]] - 0.04)
-        out.append({"text": user_text[a:b], "start": st, "end": en})
+        out.append({"text": user_text[a:b], "span": (a, b), "start": st, "end": en})
     return out

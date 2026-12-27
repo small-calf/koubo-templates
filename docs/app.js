@@ -8,8 +8,12 @@
   const COPY_LABEL = '复制指令';
   const VIDEO_TOKEN = '<视频路径>';
   const TEXT_TOKEN = '<文案路径>';
+  const PACKS = [['rhythm', '转场节奏'], ['motion', '动效文字'], ['sound', '声音']];
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const MAP = { x0: 64, y0: 36, x1: 452, y1: 408 };   // 地图绘图区（viewBox 480×456 里的坐标）
 
   const byId = (id) => document.getElementById(id);
+  const clamp01 = (v) => Math.min(1, Math.max(0, Number(v) || 0));
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -18,7 +22,13 @@
     return node;
   }
 
-  // needs 在数据里可能是数组，也可能是空字符串
+  function svg(tag, attrs, text) {
+    const node = document.createElementNS(SVG_NS, tag);
+    Object.keys(attrs || {}).forEach((key) => node.setAttribute(key, String(attrs[key])));
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
   function toList(value) {
     if (Array.isArray(value)) {
       return value.filter((item) => typeof item === 'string' && item.trim() !== '');
@@ -67,17 +77,107 @@
     return ok;
   }
 
-  // 图集：gallery 里每一项是一张示例图（src + label）；没有 gallery 就退回单张 preview
-  function toShots(tpl) {
-    const shots = [];
-    (Array.isArray(tpl.gallery) ? tpl.gallery : []).forEach((item) => {
-      if (!item || typeof item.src !== 'string' || item.src.trim() === '') return;
-      shots.push({ src: item.src.trim(), label: typeof item.label === 'string' ? item.label.trim() : '' });
+  // 新版数据：每套都要有 id / previews / pack / map
+  function isCurrent(tpl) {
+    return Boolean(tpl) && typeof tpl.id === 'string' && Array.isArray(tpl.previews) &&
+      Boolean(tpl.pack) && typeof tpl.pack === 'object' &&
+      Array.isArray(tpl.map) && tpl.map.length === 2;
+  }
+
+  // ---------------------------------------------------------------- 选中状态
+  const tabs = [];    // [{ id, tpl, tab, panel }]
+  const dots = [];    // [{ id, node }]
+  let selected = '';
+
+  function select(id, focusTab) {
+    if (!id || id === selected) return;
+    const current = tabs.filter((item) => item.id === id)[0];
+    if (!current) return;
+    selected = id;
+    tabs.forEach((item) => {
+      const on = item.id === id;
+      item.tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      item.tab.tabIndex = on ? 0 : -1;
+      item.panel.hidden = !on;
     });
-    if (!shots.length && typeof tpl.preview === 'string' && tpl.preview.trim() !== '') {
-      shots.push({ src: tpl.preview.trim(), label: '' });
-    }
-    return shots;
+    dots.forEach((item) => item.node.setAttribute('aria-pressed', item.id === id ? 'true' : 'false'));
+    byId('map-current').textContent = current.tpl.id + ' ' + current.tpl.name + (current.tpl.frame ? ' · ' + current.tpl.frame : '');
+    if (focusTab) current.tab.focus();
+  }
+
+  // ---------------------------------------------------------------- 地图
+  function buildMap(templates) {
+    const root = byId('map-svg');
+    const w = MAP.x1 - MAP.x0;
+    const h = MAP.y1 - MAP.y0;
+    const px = (v) => MAP.x0 + clamp01(v) * w;
+    const py = (v) => MAP.y1 - clamp01(v) * h;
+
+    root.appendChild(svg('rect', { x: MAP.x0, y: MAP.y0, width: w, height: h, rx: 10, class: 'map__plot' }));
+    [0.25, 0.5, 0.75].forEach((v) => {
+      const cls = v === 0.5 ? 'map__grid map__grid--mid' : 'map__grid';
+      root.appendChild(svg('line', { x1: px(v), y1: MAP.y0, x2: px(v), y2: MAP.y1, class: cls }));
+      root.appendChild(svg('line', { x1: MAP.x0, y1: py(v), x2: MAP.x1, y2: py(v), class: cls }));
+    });
+    root.appendChild(svg('line', { x1: MAP.x0, y1: MAP.y1, x2: MAP.x1 + 10, y2: MAP.y1, class: 'map__axis' }));
+    root.appendChild(svg('path', { d: 'M' + (MAP.x1 + 20) + ' ' + MAP.y1 + 'l-10 -5v10z', class: 'map__axis' }));
+    root.appendChild(svg('line', { x1: MAP.x0, y1: MAP.y1, x2: MAP.x0, y2: MAP.y0 - 10, class: 'map__axis' }));
+    root.appendChild(svg('path', { d: 'M' + MAP.x0 + ' ' + (MAP.y0 - 20) + 'l-5 10h10z', class: 'map__axis' }));
+    root.appendChild(svg('text', { x: MAP.x0, y: MAP.y1 + 28, class: 'map__label', 'text-anchor': 'start' }, '理性'));
+    root.appendChild(svg('text', { x: MAP.x1, y: MAP.y1 + 28, class: 'map__label', 'text-anchor': 'end' }, '感性'));
+    root.appendChild(svg('text', { x: MAP.x0 - 14, y: MAP.y0 + 6, class: 'map__label', 'text-anchor': 'end' }, '花哨'));
+    root.appendChild(svg('text', { x: MAP.x0 - 14, y: MAP.y1, class: 'map__label', 'text-anchor': 'end' }, '克制'));
+
+    templates.forEach((tpl) => {
+      const cx = px(tpl.map[0]);
+      const cy = py(tpl.map[1]);
+      const onLeft = clamp01(tpl.map[0]) > 0.7;      // 靠右的点，名字写在左边，免得出框
+      const node = svg('g', {
+        class: 'map__dot',
+        role: 'button',
+        tabindex: '0',
+        'data-id': tpl.id,
+        'aria-pressed': 'false',
+        'aria-label': tpl.id + ' ' + tpl.name + (tpl.frame ? '：' + tpl.frame : '')
+      });
+      node.appendChild(svg('circle', { cx: cx, cy: cy, r: 28, class: 'map__hit' }));
+      node.appendChild(svg('circle', { cx: cx, cy: cy, r: 26, class: 'map__focus' }));
+      node.appendChild(svg('circle', { cx: cx, cy: cy, r: 20, class: 'map__ring' }));
+      node.appendChild(svg('circle', { cx: cx, cy: cy, r: 14, class: 'map__fill', fill: tpl.color || '' }));
+      node.appendChild(svg('text', { x: cx, y: cy + 5, class: 'map__id', 'text-anchor': 'middle' }, tpl.id));
+      node.appendChild(svg('text', {
+        x: onLeft ? cx - 26 : cx + 26,
+        y: cy + 5,
+        class: 'map__name',
+        'text-anchor': onLeft ? 'end' : 'start'
+      }, tpl.name));
+      node.addEventListener('click', () => select(tpl.id));
+      node.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return;
+        event.preventDefault();
+        select(tpl.id);
+      });
+      dots.push({ id: tpl.id, node: node });
+      root.appendChild(node);
+    });
+  }
+
+  function createLegendItem(tpl) {
+    const item = el('li');
+    const dot = el('span', 'legend__dot');
+    dot.style.background = tpl.color || '';
+    item.appendChild(dot);
+    item.appendChild(el('span', 'legend__id', tpl.id));
+    item.appendChild(el('span', 'legend__name', tpl.name));
+    item.appendChild(el('span', 'legend__frame', tpl.frame || ''));
+    return item;
+  }
+
+  // ---------------------------------------------------------------- 图集
+  function toShots(tpl) {
+    return (Array.isArray(tpl.previews) ? tpl.previews : [])
+      .filter((src) => typeof src === 'string' && src.trim() !== '')
+      .map((src) => src.trim());
   }
 
   function createGallery(tpl) {
@@ -109,14 +209,14 @@
 
     const buttons = [];
     function show(i) {
-      const shot = shots[i];
-      img.alt = tpl.name + (shot.label ? '：' + shot.label : ' 预览图');
-      link.href = shot.src;
+      const alt = tpl.name + ' 预览图 ' + (i + 1) + '（共 ' + shots.length + ' 张）';
+      img.alt = alt;
+      link.href = shots[i];
       link.title = '打开原图';
-      cap.textContent = shot.label;
-      cap.hidden = !shot.label;
+      link.setAttribute('aria-label', '打开原图：' + alt);
+      cap.textContent = (i + 1) + ' / ' + shots.length;
       buttons.forEach((button, k) => button.setAttribute('aria-pressed', k === i ? 'true' : 'false'));
-      img.src = shot.src;
+      img.src = shots[i];
     }
     // 先挂好 load / error，再设 src，避免出现破图图标
     img.addEventListener('load', () => figure.classList.remove('is-missing'));
@@ -125,18 +225,22 @@
     if (shots.length > 1) {
       const thumbs = el('div', 'preview__thumbs');
       thumbs.setAttribute('role', 'group');
-      thumbs.setAttribute('aria-label', tpl.name + ' 的示例图');
-      shots.forEach((shot, i) => {
-        const name = shot.label || '示例图 ' + (i + 1);
+      thumbs.setAttribute('aria-label', tpl.name + ' 的预览图');
+      shots.forEach((src, i) => {
+        const name = '预览图 ' + (i + 1);
         const button = el('button', 'preview__thumb');
         button.type = 'button';
         button.title = name;
         button.setAttribute('aria-label', name);
         const thumb = el('img');
-        thumb.src = shot.src;
         thumb.alt = '';
         thumb.loading = 'lazy';
         thumb.decoding = 'async';
+        thumb.addEventListener('error', () => {
+          thumb.remove();
+          button.classList.add('is-empty');
+        });
+        thumb.src = src;
         button.appendChild(thumb);
         button.addEventListener('click', () => show(i));
         button.addEventListener('keydown', (event) => {
@@ -155,23 +259,9 @@
     return figure;
   }
 
-  function createChips(value) {
-    const items = toList(value);
-    if (!items.length) return el('span', null, '无');
-    const box = el('span', 'chips');
-    items.forEach((item) => box.appendChild(el('span', 'chip', item)));
-    return box;
-  }
-
-  function createBullets(value, muted) {
-    const list = el('ul', muted ? 'card__list card__list--no' : 'card__list');
-    list.setAttribute('role', 'list');
-    toList(value).forEach((item) => list.appendChild(el('li', null, item)));
-    return list;
-  }
-
+  // ---------------------------------------------------------------- 面板
   function createRow(label, content) {
-    const row = el('div', 'card__row');
+    const row = el('div', 'row');
     row.appendChild(el('dt', null, label));
     const dd = el('dd');
     dd.appendChild(content);
@@ -179,15 +269,41 @@
     return row;
   }
 
+  function createBullets(value, muted) {
+    const list = el('ul', muted ? 'list list--no' : 'list');
+    list.setAttribute('role', 'list');
+    toList(value).forEach((item) => list.appendChild(el('li', null, item)));
+    return list;
+  }
+
+  function createChips(value) {
+    const box = el('span', 'chips');
+    toList(value).forEach((item) => box.appendChild(el('span', 'chip', item)));
+    return box;
+  }
+
+  // TEMPLATE.md 在仓库根目录，GitHub Pages 只发布 docs/，所以链接拼成仓库里的地址
+  function specHref(spec) {
+    const repo = String(data.repo || '').replace(/\/+$/, '');
+    const path = String(spec || '').replace(/^\/+/, '');
+    return repo ? repo + '/blob/main/' + path : '../' + path;
+  }
+
   function createActions(tpl, status) {
-    const box = el('div', 'card__actions');
+    const box = el('div', 'panel__actions');
     const command = fill(data.prompt, promptValues(tpl));
 
     const button = el('button', 'btn', COPY_LABEL);
     button.type = 'button';
 
+    const link = el('a', 'link', tpl.spec || '');
+    link.href = specHref(tpl.spec);
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.title = '在 GitHub 上打开';
+
     // 剪贴板不可用时显示出来，方便手动复制
-    const manual = el('textarea', 'card__cmd');
+    const manual = el('textarea', 'panel__cmd');
     manual.readOnly = true;
     manual.rows = 3;
     manual.value = command;
@@ -199,51 +315,86 @@
       const ok = await copyText(command);
       window.clearTimeout(timer);
       button.textContent = ok ? '已复制' : '复制失败';
-      button.dataset.state = ok ? 'copied' : 'failed';
       status.textContent = ok
         ? '已复制「' + tpl.name + '」的指令'
         : '复制失败，指令已显示在按钮下方，请手动复制';
       if (!ok) manual.hidden = false;
       timer = window.setTimeout(() => {
         button.textContent = COPY_LABEL;
-        delete button.dataset.state;
       }, 1800);
     });
 
     box.appendChild(button);
+    box.appendChild(link);
     box.appendChild(manual);
     return box;
   }
 
-  function createCard(tpl, status) {
-    const card = el('article', 'card');
-    const titleId = 'tpl-' + String(tpl.id).replace(/[^\w-]/g, '');
-    card.setAttribute('aria-labelledby', titleId);
-    card.appendChild(createGallery(tpl));
+  function createPanel(tpl, status) {
+    const panel = el('div', 'panel');
+    panel.id = 'panel-' + tpl.id;
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', 'tab-' + tpl.id);
+    panel.tabIndex = 0;
+    panel.hidden = true;
+    panel.style.setProperty('--accent', tpl.color || '');
+    panel.appendChild(createGallery(tpl));
 
-    const body = el('div', 'card__body');
-    const head = el('header', 'card__head');
-    head.appendChild(el('span', 'card__id', tpl.id));
-    const name = el('h3', 'card__name', tpl.name);
-    name.id = titleId;
-    head.appendChild(name);
+    const body = el('div', 'panel__body');
+    const head = el('header', 'panel__head');
+    head.appendChild(el('span', 'panel__id', tpl.id));
+    head.appendChild(el('h3', 'panel__name', tpl.name));
+    head.appendChild(el('span', 'panel__dot'));
     body.appendChild(head);
-    body.appendChild(el('p', 'card__tagline', tpl.tagline));
+    body.appendChild(el('p', 'panel__tagline', tpl.tagline || ''));
 
-    const meta = el('dl', 'card__meta');
-    if (tpl.style) meta.appendChild(createRow('风格', el('p', null, tpl.style)));
-    if (toList(tpl.best_for).length) meta.appendChild(createRow('适合', createBullets(tpl.best_for, false)));
+    const meta = el('dl', 'panel__meta');
+    if (tpl.frame) meta.appendChild(createRow('画面', el('p', null, tpl.frame)));
+    if (tpl.summary) meta.appendChild(createRow('版式', el('p', null, tpl.summary)));
+    if (toList(tpl['for']).length) meta.appendChild(createRow('适合', createBullets(tpl['for'], false)));
     if (toList(tpl.not_for).length) meta.appendChild(createRow('不适合', createBullets(tpl.not_for, true)));
-    meta.appendChild(createRow('依赖', createChips(tpl.needs)));
+    PACKS.forEach((pair) => {
+      const items = toList(tpl.pack && tpl.pack[pair[0]]);
+      if (items.length) meta.appendChild(createRow(pair[1], createChips(items)));
+    });
     if (tpl.speed) meta.appendChild(createRow('耗时', el('p', null, tpl.speed)));
     body.appendChild(meta);
 
     body.appendChild(createActions(tpl, status));
-    card.appendChild(body);
-    return card;
+    panel.appendChild(body);
+    return panel;
   }
 
-  // 示例句：把 <视频路径>、<文案路径> 标出来，提示这两处要换成实际路径
+  function createTab(tpl) {
+    const tab = el('button', 'tab');
+    tab.type = 'button';
+    tab.id = 'tab-' + tpl.id;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', 'panel-' + tpl.id);
+    tab.setAttribute('aria-selected', 'false');
+    tab.setAttribute('aria-label', tpl.id + ' ' + tpl.name);
+    tab.tabIndex = -1;
+    tab.style.setProperty('--dot', tpl.color || '');
+    tab.appendChild(el('span', 'tab__dot'));
+    tab.appendChild(el('span', 'tab__id', tpl.id));
+    tab.appendChild(el('span', 'tab__name', tpl.name));
+    tab.addEventListener('click', () => select(tpl.id));
+    return tab;
+  }
+
+  function onTablistKeydown(event) {
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].indexOf(event.key) === -1) return;
+    const index = tabs.map((item) => item.id).indexOf(selected);
+    let next = index;
+    if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length;
+    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+    if (event.key === 'Home') next = 0;
+    if (event.key === 'End') next = tabs.length - 1;
+    event.preventDefault();
+    select(tabs[next].id, true);
+  }
+
+  // ---------------------------------------------------------------- 页面文字
   function renderExample(tpl) {
     const box = byId('example');
     const values = promptValues(tpl);
@@ -256,47 +407,33 @@
     });
   }
 
-  function renderAliasNote(tpl) {
-    const aliases = toList(tpl.aliases)
-      .filter((alias) => alias !== tpl.id && alias !== tpl.name && alias.indexOf(' ') === -1)
-      .slice(0, 3);
-    const parts = [];
-    if (aliases.length) parts.push('模板名也可以写别名，例如「' + aliases.join('」「') + '」');
-    parts.push('或直接写编号 ' + tpl.id + '。');
-    byId('alias-note').textContent = parts.join('，');
-  }
-
-  // 连续编号写成 T1–T3，不连续就用顿号分开
-  function formatIds(ids) {
-    const numbers = ids.map((id) => Number(String(id).replace(/\D+/g, '')));
-    const consecutive = numbers.length > 1 && numbers.every((n, i) => i === 0 || n === numbers[i - 1] + 1);
-    return consecutive ? ids[0] + '–' + ids[ids.length - 1] : ids.join('、');
-  }
-
-  function renderEnv(templates) {
-    const needsMatte = (tpl) => toList(tpl.needs).indexOf('抠图') !== -1;
-    const matte = templates.filter(needsMatte).map((tpl) => tpl.id);
-    const plain = templates.filter((tpl) => !needsMatte(tpl)).map((tpl) => tpl.id);
-    byId('env-matte').textContent = matte.length ? formatIds(matte) : '需要抠图的模板';
-    byId('env-nomatte').textContent = plain.length ? plain.join(' / ') : '其余模板';
+  function renderMark(templates) {
+    const mark = byId('hero-mark');
+    templates.forEach((tpl) => {
+      const seg = el('span');
+      seg.style.background = tpl.color || '';
+      mark.appendChild(seg);
+    });
   }
 
   function init() {
-    if (!data || !Array.isArray(data.templates)) {
+    const templates = data && Array.isArray(data.templates) ? data.templates : [];
+    if (!templates.length || !templates.every(isCurrent)) {
       const notice = byId('notice');
-      notice.textContent = '没有读到模板数据。请先在仓库根目录运行 python docs/build.py 生成 docs/templates.js，再刷新页面。';
+      notice.textContent = '没有读到新版模板数据。请确认 docs/build.py 按 templates.json 的新字段校验后，运行 python docs/build.py 生成 docs/templates.js，再刷新页面。';
       notice.hidden = false;
+      byId('map').hidden = true;
       byId('example').hidden = true;
       byId('alias-note').hidden = true;
       return;
     }
 
-    const templates = data.templates;
     const status = byId('copy-status');
     const repo = typeof data.repo === 'string' ? data.repo : '';
 
     document.title = data.name || document.title;
     byId('lib-name').textContent = data.name || '';
+    renderMark(templates);
 
     const repoLink = byId('repo-link');
     const footerRepo = byId('footer-repo');
@@ -313,14 +450,23 @@
     byId('canvas').textContent = data.canvas || '';
     byId('tpl-count').textContent = String(templates.length);
 
-    const cards = byId('cards');
-    templates.forEach((tpl) => cards.appendChild(createCard(tpl, status)));
+    buildMap(templates);
+    const legend = byId('legend');
+    templates.forEach((tpl) => legend.appendChild(createLegendItem(tpl)));
 
-    if (templates.length) {
-      renderExample(templates[0]);
-      renderAliasNote(templates[0]);
-    }
-    renderEnv(templates);
+    const tablist = byId('tablist');
+    const panels = byId('panels');
+    templates.forEach((tpl) => {
+      const tab = createTab(tpl);
+      const panel = createPanel(tpl, status);
+      tabs.push({ id: tpl.id, tpl: tpl, tab: tab, panel: panel });
+      tablist.appendChild(tab);
+      panels.appendChild(panel);
+    });
+    tablist.addEventListener('keydown', onTablistKeydown);
+
+    select(templates[0].id);
+    renderExample(templates[0]);
 
     const updated = byId('updated');
     updated.textContent = data.updated || '';

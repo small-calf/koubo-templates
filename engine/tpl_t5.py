@@ -1,224 +1,226 @@
-"""T5 极简字幕流：原片全屏 + 左上标题 + 重点词 + 高亮字幕 + 底部细进度条。
+"""T5 手账亲和风：小头像讲解画面。米色点阵纸、站酷快乐体标题 + 龙藏体便签、贴纸 / 便签 / 印章、整页滑动转场。
 
-不抠图、不做底片、不配音效，只依赖 ffmpeg + Pillow：出片最快，也是机器弱或装不了抠图依赖时的保底模板。
-人物就是原片画面；画面上只有四样东西——标题、重点词（一次一个）、字幕（说到高亮短语时那几个字变黄）、进度条。
+技法包（锁死）：
+  转场节奏  整页滑动（上一页往左推走）/ 便签弹出 / 印章盖下
+  动效文字  站酷快乐体标题 + 波浪线 / 龙藏体便签 + 纸胶带 / 贴纸 / 印章
+  声音      pop / 纸张翻动 / 盖章音
 
-内容模块里的 T5 = {
-    "title": "三个AI剪辑技巧",              # 左上角标题（可省，≤ 9 字）
-    "title_at": "今天教你",                  # 标题入场（可省 = 一开场就在）
-    "kw": [("自动抠像", "自动抠像"), ("智能字幕", "智能字幕"), ("一键成片", "一键成片")],
-                                              # 重点词（可省）：≤ 6 个，每个 ≤ 6 字；(文字, cue[, 结束 cue])，cue 省略 = 文字本身
-    "hl": ["三个AI剪辑技巧", "自动抠像"],    # 字幕里要高亮的短语（可省）：说到它时，字幕里这几个字变黄
-    "bar": True,                             # 底部进度条（可省，默认开）
+内容模块：
+T5 = {
+    "kicker": "AI 上字幕的坑",                            # 左上小标（固定词，不要求出自文案）
+    "pages": [                                           # 一页一个主题；第一页不写 at（一开场就在）
+        {"title": ["AI一键上字幕", "真的靠谱吗？"]},
+        {"at": "今天说说我在字幕上踩过的", "title": ["踩过的一些坑"], "notes": [
+            {"at": "第一种", "text": "同音字", "color": "y"},
+            {"at": "第二种", "text": "人名", "color": "p"},
+            {"at": "第三种", "text": "专业词汇", "color": "b"}]},
+        {"at": "那如何避免这种问题呢", "title": ["如何避免"], "notes": [
+            {"at": "你别让它自己识别", "text": "别让它自己识别", "color": "y"},
+            {"at": "你把你的稿子直接丢给它", "text": "把稿子直接丢给它", "color": "p"},
+            {"at": "字幕就是你的稿子呀", "text": "字幕就是你的稿子", "color": "b"}],
+         "stamp": "不会错", "stamp_at": "你一个字都不会错"},
+        {"at": "评论区告诉我", "title": ["评论区告诉我", "你是怎么用AI上字幕的"]},
+    ],
 }
+color：y 黄 / p 粉 / b 蓝 / g 绿。标题最多 3 行，每页便签最多 3 张。
 """
 import math
 
-import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
-from tpl_core import ACCENT, H, W, WHITE, YELLOW, clamp01, draw_el, fit_text, font
+import kit
+from kit import H, W, ease_back, ease_io, ease_out, prog
+from tpl_base import Template
 
-TITLE_X, TITLE_Y = 64, 150
-KW_CY = 1215
-SUB_CY = 1400
-SUB_SIZE, SUB_MAXW, SUB_FLOOR = 64, 940, 46
-KW_SIZE, KW_MAXW, KW_FLOOR = 92, 900, 60
-TITLE_SIZE, TITLE_MAXW, TITLE_FLOOR = 56, 720, 40
-COUNT_SIZE = 44
-MAX_KW = 6
-SHADOW = (0, 5, (0, 0, 0, 170), 8)
-PAD = SHADOW[3] * 2 + max(abs(SHADOW[0]), abs(SHADOW[1]))
+PAPER = (247, 239, 221)
+DOT = (214, 200, 174)
+INK = (74, 59, 42)
+ACC = (239, 159, 39)
+WHITE = (255, 255, 255)
+NOTES = {"y": (255, 226, 122), "p": (255, 194, 199), "b": (191, 227, 245), "g": (205, 232, 181)}
+STAMP = (226, 84, 44)
+KICK_XY = (90, 136)
+AV_D, AV_XY = 160, (826, 112)
+TITLE_X, TITLE_Y, TITLE_SIZE, TITLE_LH = 90, 330, 100, 126
+NOTE_Y = (630, 850, 1070)
+NOTE_X = (90, 150, 110)
+NOTE_ROT = (-3.0, 2.5, -2.0)
+STAMP_XY = (700, 1236)
+SLIDE = 0.45
 
 
-def rich_line(runs, size, weight="Bold", shadow=SHADOW):
-    """一行多色字：runs = [(文字, 颜色)]，返回带软阴影的 RGBA 图（四周留 PAD 像素）。"""
-    f = font(size, weight)
-    asc, desc = f.getmetrics()
-    widths = [f.getlength(t) for t, _ in runs]
-    w = int(math.ceil(sum(widths))) + PAD * 2
-    h = asc + desc + PAD * 2
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    if shadow:
-        sh = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        d = ImageDraw.Draw(sh)
-        x = PAD
-        for (t, _), tw in zip(runs, widths):
-            d.text((x + shadow[0], PAD + shadow[1]), t, font=f, fill=shadow[2], stroke_width=2, stroke_fill=shadow[2])
-            x += tw
-        img = Image.alpha_composite(img, sh.filter(ImageFilter.GaussianBlur(shadow[3])))
-    d = ImageDraw.Draw(img)
-    x = PAD
-    for (t, col), tw in zip(runs, widths):
-        d.text((x, PAD), t, font=f, fill=col)
-        x += tw
+def _star(d, fill, ow=7):
+    """星星贴纸：白边 + 颜色。"""
+    pts = []
+    for i in range(10):
+        r = d / 2 if i % 2 == 0 else d / 2 * 0.46
+        a = -math.pi / 2 + i * math.pi / 5
+        pts.append((d / 2 + ow + r * math.cos(a), d / 2 + ow + r * math.sin(a)))
+    img = Image.new("RGBA", (d + ow * 2, d + ow * 2), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(img)
+    dr.line(pts + [pts[0], pts[1]], fill=WHITE + (255,), width=ow * 2, joint="curve")
+    dr.polygon(pts, fill=fill + (255,))
     return img
 
 
-class T5:
-    S, X, Y, STROKE, FADE = 1.0, 0.0, 0.0, 0.0, 0.0      # 没有人物层：这些只是给 --dump 打印用
-    SUB_CY = SUB_CY
+def _tape(w, h, color, a):
+    img = Image.new("RGBA", (w, h), color + (a,))
+    dr = ImageDraw.Draw(img)
+    for x in (0, w - 1):                                   # 两头剪成锯齿
+        for k in range(0, h, 8):
+            dr.polygon([(x, k), (x + (5 if x == 0 else -5), k + 4), (x, k + 8)], fill=(0, 0, 0, 0))
+    return img
 
-    def __init__(self, plates=None, T=None, content=None, pose=None, dur=None):
-        self.T = T
-        self.dur = dur
-        self.warnings = []
-        self.notes = []
-        self.c = dict(content or {})
-        self._sub_cache = {}
-        self._sub_sizes = {}
-        self.sub_spans = {}
-        self.hl = []
-        self._build()
 
-    def warn(self, msg):
-        self.warnings.append(msg)
+def _stamp(txt, d, color):
+    img = Image.new("RGBA", (d, d), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(img)
+    dr.ellipse([6, 6, d - 7, d - 7], outline=color + (255,), width=10)
+    dr.ellipse([26, 26, d - 27, d - 27], outline=color + (255,), width=3)
+    t = kit.text_img(txt, kit.fit(txt, 76, d - 96, "hand", floor=40), color, "hand")
+    img.alpha_composite(t, ((d - t.width) // 2, (d - t.height) // 2))
+    return img
 
-    def note(self, msg):
-        self.notes.append(msg)
 
-    def t(self, phrase):
-        """cue 短语 → 时间；没给 cue 或 T 为 None（--all）时返回 -1e9（元素一开场就在）。"""
-        if self.T is None or not phrase:
-            return -1e9
-        return self.T(phrase)
+class T5(Template):
+    KIND = "T5"
+    NAME = "手账亲和风"
+    FULL = False
 
+    # ------------------------------------------------------------ 素材
     def _build(self):
         c = self.c
-        # 压暗：底部给字幕、顶部给标题
-        yy = np.arange(H, dtype=np.float32)
-        a = np.interp(yy, [0, 420, 1000, 1300, H - 1], [90, 0, 0, 110, 175]).astype(np.uint8)
-        shade = np.zeros((H, W, 4), np.uint8)
-        shade[..., 3] = a[:, None]
-        self.shade = Image.fromarray(shade, "RGBA")
+        bg = Image.new("RGB", (W, H), PAPER)
+        d = ImageDraw.Draw(bg)
+        for y in range(24, H, 48):                          # 点阵纸
+            for x in range(24, W, 48):
+                d.ellipse([x - 3, y - 3, x + 3, y + 3], fill=DOT)
+        self.bg = bg.convert("RGBA")
+        self.kicker = None
+        if c.get("kicker"):
+            t = kit.text_img(c["kicker"], kit.fit(c["kicker"], 40, 560, "hand", floor=28), WHITE, "hand")
+            img = kit.rrect(t.width + 56, 72, 36, ACC + (255,))
+            img.alpha_composite(t, (28, (72 - t.height) // 2))
+            self.kicker = img.rotate(-3, expand=True, resample=Image.BICUBIC)
+        self.av_base, self.av_pad = kit.shadowed(kit.disc(AV_D + 24, WHITE + (255,)), blur=12, alpha=80, dy=8,
+                                                 color=(90, 70, 40))
+        self.av_tape = _tape(120, 38, ACC, 190).rotate(-8, expand=True, resample=Image.BICUBIC)
+        star, spad = kit.shadowed(_star(84, ACC), blur=8, alpha=70, dy=5, color=(90, 70, 40))
+        self.star = star.rotate(12, expand=True, resample=Image.BICUBIC)
+        self.star_pad = spad
+        pages = list(c.get("pages") or [])
+        if not pages:
+            self.warn("pages 是空的：至少要有一页")
+        self.pages = []
+        for i, pg in enumerate(pages):
+            lines = pg.get("title") or []
+            if isinstance(lines, str):
+                lines = [lines]
+            if len(lines) > 3:
+                self.warn("第 %d 页标题最多 3 行，现在有 %d 行" % (i + 1, len(lines)))
+            layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            y = TITLE_Y
+            size = TITLE_SIZE
+            for ln in lines[:3]:                              # 一页标题用同一个字号：取最长的那行
+                size = min(size, self.fit("第 %d 页标题" % (i + 1), ln, TITLE_SIZE, 860, "hand", floor=56))
+            for ln in lines[:3]:
+                layer.alpha_composite(kit.text_img(ln, size, INK, "hand"), (TITLE_X - 6, y - 6))
+                y += TITLE_LH
+            wd = ImageDraw.Draw(layer)                      # 标题下面的波浪线
+            for k in range(0, 300, 4):
+                yy = y - 34 + 6 * math.sin(k / 300 * math.pi * 6)
+                wd.ellipse([TITLE_X + k - 4, yy - 4, TITLE_X + k + 4, yy + 4], fill=ACC + (255,))
+            layer.alpha_composite(self.star, (TITLE_X + 330, y - 96))
+            notes = list(pg.get("notes") or [])
+            if len(notes) > 3:
+                self.warn("第 %d 页便签最多 3 张，现在有 %d 张" % (i + 1, len(notes)))
+            built = []
+            for j, nt in enumerate(notes[:3]):
+                txt = nt["text"]
+                col = NOTES.get(nt.get("color", "y"), NOTES["y"])
+                size = self.fit("第 %d 页便签 %d" % (i + 1, j + 1), txt, 88, 780, "pen", floor=46)
+                t = kit.text_img(txt, size, INK, "pen")
+                w, h = min(900, t.width + 88), 186
+                note = kit.rrect(w, h, 10, col + (255,))
+                note.alpha_composite(t, ((w - t.width) // 2, (h - t.height) // 2))
+                tape = _tape(130, 40, WHITE, 165).rotate(-4, expand=True, resample=Image.BICUBIC)
+                note.alpha_composite(tape, ((w - tape.width) // 2, -tape.height // 2 + 8))
+                note, pad = kit.shadowed(note, blur=12, alpha=70, dy=8, color=(90, 70, 40))
+                note = note.rotate(NOTE_ROT[j], expand=True, resample=Image.BICUBIC)
+                built.append((note, NOTE_X[j] - pad, NOTE_Y[j] - pad, nt.get("at")))
+            stamp = None
+            if pg.get("stamp"):
+                stamp = _stamp(pg["stamp"], 270, STAMP).rotate(-14, expand=True, resample=Image.BICUBIC)
+            self.pages.append({"layer": layer, "notes": built, "stamp": stamp, "at": pg.get("at"),
+                               "stamp_at": pg.get("stamp_at")})
 
-        title = c.get("title") or ""
-        self.title = self.title_bar = None
-        if title:
-            size, ok = fit_text(title, TITLE_SIZE, TITLE_MAXW, "Black", floor=TITLE_FLOOR)
-            if not ok:
-                self.warn("标题 %r 排不下：缩短标题" % title)
-            elif size < TITLE_SIZE:
-                self.note("标题 %r 偏长，字号收到 %d" % (title, size))
-            self.title = rich_line([(title, WHITE)], size, "Black")
-            bar = Image.new("RGBA", (10, 64), (0, 0, 0, 0))
-            ImageDraw.Draw(bar).rounded_rectangle([0, 0, 9, 63], radius=5, fill=ACCENT + (255,))
-            self.title_bar = bar
-        self.t_title = self.t(c.get("title_at"))
+    # ------------------------------------------------------------ 时间
+    def _times(self):
+        if self.tl is None and len(self.pages) > 1:          # 不管时间（--all）：看元素最多的那一页
+            best = max(range(len(self.pages)), key=lambda i: len(self.pages[i]["notes"]) + (self.pages[i]["stamp"] is not None))
+            self.pages = self.pages[:best] + self.pages[best + 1:] + [self.pages[best]]
+        self.page_t = [self.t(pg["at"]) for pg in self.pages]
+        for pg in self.pages:
+            pg["note_t"] = [self.t(cue) for _, _, _, cue in pg["notes"]]
+            pg["stamp_t"] = self.t(pg["stamp_at"]) if pg["stamp"] is not None else None
 
-        raw = list(c.get("kw") or [])
-        if len(raw) > MAX_KW:
-            self.warn("重点词 %d 个：只画前 %d 个" % (len(raw), MAX_KW))
-        kws = []
-        for k in raw[:MAX_KW]:
-            if isinstance(k, (list, tuple)):
-                txt = k[0]
-                cue = k[1] if len(k) > 1 else None
-                end = k[2] if len(k) > 2 else None
-            else:
-                txt, cue, end = k, None, None
-            size, ok = fit_text(txt, KW_SIZE, KW_MAXW, "Black", floor=KW_FLOOR)
-            if not ok:
-                self.warn("重点词 %r 排不下：缩短到 6 个字以内" % txt)
-            elif size < KW_SIZE:
-                self.note("重点词 %r 偏长，字号收到 %d" % (txt, size))
-            kws.append({"text": txt, "img": rich_line([(txt, YELLOW)], size, "Black"),
-                        "t0": self.t(cue or txt), "end": end, "t1": None})
-        for a, b in zip(kws, kws[1:]):
-            a["t1"] = b["t0"]
-        if kws:
-            last = kws[-1]
-            last["t1"] = self.t(last["end"]) if last["end"] else last["t0"] + 3.0
-        if self.T is not None:
-            for a, b in zip(kws, kws[1:]):
-                if b["t0"] <= a["t0"] + 0.3:
-                    self.warn("重点词「%s」和「%s」的时间对不上（cue 短语要按口播顺序写）" % (a["text"], b["text"]))
-        if self.T is None:                              # --all 看完整版式：重点词不消失
-            for k in kws:
-                k["t1"] = 1e9
-        self.kws = kws
-        self.counts = [rich_line([("%d/%d" % (i + 1, len(kws)), WHITE)], COUNT_SIZE, "Bold") for i in range(len(kws))]
+    # ------------------------------------------------------------ 画面
+    def draw_avatar(self, canvas, frame, n, t, motion):
+        pass                                           # 头像贴纸在最上层画
 
-    def bind(self, subs, user_text, ct):
-        """字幕分条在全文里的位置 + 高亮短语的出现位置和时间（Setup 建好字幕后调用）。"""
-        cur = 0
-        for s in subs:
-            pos = user_text.index(s["text"], cur)
-            self.sub_spans[id(s)] = (pos, pos + len(s["text"]))
-            cur = pos + len(s["text"])
-        spans = list(self.sub_spans.values())
-        for item in (self.c.get("hl") or []):
-            ph = item[0] if isinstance(item, (list, tuple)) else item
-            if not ph:
+    def _page(self, canvas, k, t, x, motion):
+        pg = self.pages[k]
+        kit.paste(canvas, pg["layer"], x, 0)
+        for (img, nx, ny, _), t0 in zip(pg["notes"], pg["note_t"]):
+            if t < t0:
                 continue
-            if ph not in user_text:
-                raise ValueError("高亮短语 %r 不在字幕全文里" % ph)
-            pos = user_text.find(ph)
-            while pos >= 0:
-                idx = [i for i in range(pos, pos + len(ph)) if i in ct]
-                if idx:
-                    self.hl.append((pos, pos + len(ph), ct[idx[0]]))
-                    if not any(a <= pos and pos + len(ph) <= b for a, b in spans):
-                        self.note("高亮短语 %r 跨了两条字幕：每条里只高亮落在它里面的那几个字" % ph)
-                pos = user_text.find(ph, pos + 1)
-        self.hl.sort()
+            p = prog(t, t0, 0.32) if motion else 1.0
+            im, (dx, dy) = kit.scaled(img, 0.55 + 0.45 * ease_back(p))        # 弹出来
+            kit.paste(canvas, im, x + nx + dx, ny + dy, min(1.0, p * 2.5))
+        if pg["stamp"] is not None and t >= pg["stamp_t"]:
+            p = prog(t, pg["stamp_t"], 0.18) if motion else 1.0
+            im, (dx, dy) = kit.scaled(pg["stamp"], 1.9 - 0.9 * ease_out(p))   # 盖下来
+            kit.paste(canvas, im, x + STAMP_XY[0] + dx, STAMP_XY[1] + dy, 0.55 + 0.45 * p)
 
-    def _sub_size(self, text):
-        if text not in self._sub_sizes:
-            size, ok = fit_text(text, SUB_SIZE, SUB_MAXW, "Bold", floor=SUB_FLOOR)
-            if not ok:
-                self.warn("字幕 %r 排不下：把这一条拆短" % text)
-            self._sub_sizes[text] = size
-        return self._sub_sizes[text]
+    def _draw(self, canvas, n, t, motion):
+        k = 0
+        for i, t0 in enumerate(self.page_t):
+            if t >= t0:
+                k = i
+        if k > 0 and motion and t < self.page_t[k] + SLIDE:                 # 整页滑动
+            e = ease_io((t - self.page_t[k]) / SLIDE)
+            self._page(canvas, k - 1, t, -W * e, motion)
+            self._page(canvas, k, t, W * (1 - e), motion)
+        else:
+            self._page(canvas, k, t, 0, motion)
+        if self.kicker is not None:
+            kit.paste(canvas, self.kicker, *KICK_XY)
+        base = self.av_base.copy()                                          # 头像贴纸：白边 + 纸胶带
+        base.alpha_composite(self.avatar(self._frame, AV_D), (self.av_pad + 12, self.av_pad + 12))
+        base = base.rotate(6, expand=True, resample=Image.BICUBIC)
+        cx, cy = AV_XY[0] + AV_D // 2, AV_XY[1] + AV_D // 2
+        kit.paste(canvas, base, cx - base.width // 2, cy - base.height // 2)
+        kit.paste(canvas, self.av_tape, cx - self.av_tape.width // 2, cy - AV_D // 2 - 34)
 
-    def sub_img(self, s, t):
-        """这一条字幕在 t 时刻的样子：说到的高亮短语已经变黄。"""
-        text = s["text"]
-        span = self.sub_spans.get(id(s))
-        mask = ()
-        if span:
-            a, b = span
-            mask = tuple((max(h0, a) - a, min(h1, b) - a) for h0, h1, t0 in self.hl if h0 < b and h1 > a and t0 <= t)
-        key = (text, mask)
-        img = self._sub_cache.get(key)
-        if img is None:
-            runs, i = [], 0
-            for h0, h1 in mask:
-                if h0 > i:
-                    runs.append((text[i:h0], WHITE))
-                runs.append((text[h0:h1], YELLOW))
-                i = h1
-            if i < len(text):
-                runs.append((text[i:], WHITE))
-            img = rich_line(runs, self._sub_size(text), "Bold")
-            self._sub_cache[key] = img
-        return img
+    def render(self, frame, n, t, motion=True):
+        self._frame = frame
+        return super().render(frame, n, t, motion)
 
-    def schedule(self):
-        out = []
-        if self.title is not None:
-            out.append((None, "标题", self.t_title))
-        for i, k in enumerate(self.kws):
-            out.append(("重点词", "重点词 %d %s" % (i + 1, k["text"]), k["t0"]))
+    # ------------------------------------------------------------ 声音
+    def sfx(self):
+        if self.tl is None:
+            return []
+        out = [(t0, "paper", -14) for t0 in self.page_t[1:]]
+        for pg in self.pages:
+            out += [(t0, "pop", -17) for t0 in pg["note_t"]]
+            if pg["stamp"] is not None:
+                out.append((pg["stamp_t"], "stamp", -9))
         return out
 
-    def render(self, frame, am, t, motion, person):
-        canvas = frame.convert("RGBA")
-        canvas.alpha_composite(self.shade)
-        if self.title is not None:
-            draw_el(canvas, self.title_bar, TITLE_X, TITLE_Y + 4, t, self.t_title, 0.4, "fade", motion)
-            draw_el(canvas, self.title, TITLE_X + 30 - PAD, TITLE_Y - PAD, t, self.t_title, 0.45, "slide", motion)
-        kws = self.kws if self.T is not None else self.kws[:1]      # --all 看完整版式：重点词一次只显示一个
-        for i, k in enumerate(kws):
-            if t < k["t0"] or t > k["t1"] + 0.2:
-                continue
-            op = clamp01((k["t1"] - t) / 0.2)
-            draw_el(canvas, k["img"], 540 - k["img"].width / 2, KW_CY - k["img"].height / 2, t, k["t0"], 0.3, "pop",
-                    motion, op=op)
-            cnt = self.counts[i]
-            draw_el(canvas, cnt, W - 64 - cnt.width + PAD, TITLE_Y - PAD, t, k["t0"], 0.3, "fade", motion, op=op)
-        if self.c.get("bar", True) and self.dur:
-            d = ImageDraw.Draw(canvas)
-            d.rectangle([0, H - 6, W, H], fill=(255, 255, 255, 60))
-            d.rectangle([0, H - 6, int(W * clamp01(t / self.dur)), H], fill=ACCENT + (255,))
-        return canvas
+    def schedule(self):
+        out = [("页", "第 %d 页" % (i + 1), t0) for i, t0 in enumerate(self.page_t)]
+        for i, pg in enumerate(self.pages):
+            out += [("第 %d 页便签" % (i + 1), "便签 %d" % (j + 1), t0) for j, t0 in enumerate(pg["note_t"])]
+            if pg["stamp"] is not None:
+                out.append((None, "印章", pg["stamp_t"]))
+        return out

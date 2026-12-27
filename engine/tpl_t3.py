@@ -1,182 +1,196 @@
-"""T3 剧场流：上中下三段。顶部标题 + 关键字，人物（描边）只占左边三分之一，
-右边三分之二整块留给讲解动画，字幕压最底下。
+"""T3 极简科技风：小头像讲解画面。深色底 + 蓝色强调；标题 + 数据行、头像 + 声波、细进度线。
 
-内容模块里的 T3 = {
-    "title": "剧场流", "title_at": "顶部放标题加关键字",
-    "kw": ["上中下", "字幕压底", "标题 + 关键字"],          # 2~3 个胶囊，依次跟在标题下面
-    "panel": "讲解动画", "panel_at": "右边整块区域",        # 右侧面板的标题
-    "rows": [("观点一", "cue1"), ("观点二", "cue2"), ("观点三", "cue3")],   # 面板里跟着讲解出现的内容，最多 4 行；文字留空就只画一条色条
-    "chips": [("带演示", "带演示"), ("带画面", "带画面")],   # 面板下半部分的大胶囊，最多 2 个
-    "sub_tag": "字幕压底", "sub_tag_at": "字幕压在最底下",    # 可省：右下角的小标签，出现 2.6 秒后淡掉
-    "heavy_at": "这套人物戏份最重",                           # 可省：人物轻轻放大一下
+技法包（锁死）：
+  转场节奏  硬切（收尾时数据行直接退场）/ 淡入（0.4 秒）/ 低动效（没有弹跳、没有缩放）
+  动效文字  标题 + 序号数据行 / 当前行高亮（其余变暗）/ 头像 + 声波 / 细进度线
+  声音      tick / click
+
+内容模块：
+T3 = {
+    "kicker": "AI 上字幕 · 避坑",                       # 左上小标（固定词，不要求出自文案）
+    "title": "AI 上字幕的坑",                            # 大标题（固定词）
+    "lead": {"at": "出错的概率", "text": "出错的概率还是很大"},       # 标题下的一句引子（可省）
+    "rows": [                                           # 数据行，最多 4 行；讲到哪行出哪行
+        {"at": "第一种", "text": "同音字", "text_at": "同音字", "note": "“登录” → “灯镀”", "note_at": "它给你识别成"},
+        {"at": "第二种", "text": "人名", "text_at": "人名", "note": "比较出名的那种人", "note_at": "如果你不是比较出名"},
+        {"at": "第三种", "text": "专业词汇", "text_at": "专业词汇", "note": "没法跟你的上下文去判断", "note_at": "AI没法跟你的上下文"},
+    ],
+    "end": {"at": "你一个字都不会错", "text": "一个字都不会错"},      # 收尾一句话（可省）：出现时数据行退场
 }
 """
-import numpy as np
+import math
+
 from PIL import Image, ImageDraw
 
-from tpl_base import TemplateBase
-from tpl_core import (ACCENT, H, INK, W, WHITE, YELLOW, bump, chip, clamp01, draw_el, font, paste,
-                      rcard, text_img, text_w)
+import kit
+from kit import H, W, ease_out, prog
+from tpl_base import Template
 
-MAX_ROWS, MAX_CHIPS = 4, 2
+ACC = (133, 183, 235)
+TXT = (236, 241, 247)
+MUT = (134, 148, 166)
+BG_TOP, BG_BOT = (15, 20, 28), (9, 12, 17)
+X0, X1 = 90, 990
+KICK_Y, TITLE_Y = 168, 232
+ROW_H, ROW_MAX, LEAD_H = 208, 4, 124
+END_Y = 760
+AV_D, AV_XY = 150, (90, 1392)
+WAVE_X, WAVE_N, WAVE_W, WAVE_GAP = 272, 11, 8, 10
 
 
-def _kw_w(kws, size):
-    f = font(size, "Bold")
-    return sum(text_w(t, f) + 48 for t in kws) + 16 * (len(kws) - 1)
+class T3(Template):
+    KIND = "T3"
+    NAME = "极简科技风"
+    FULL = False
+    AVATAR_D, AVATAR_POS = AV_D, AV_XY
 
-
-class T3(TemplateBase):
-    ZONES = [(0, 400), (400, 1440), (1440, 1920)]
-    S, X, Y, STROKE, FADE = 0.27, -44.0, 697.0, 6.0, 80.0
-    LOWER_FADE = 1.0               # 人物不在画面底边：胸口以下淡掉
-    SUB_CY = 1570
-    PX, PY, PW, PH = 392, 440, 648, 920
-    DEFAULT = {"title": "", "kw": [], "panel": "讲解动画", "rows": [], "chips": []}
-
+    # ------------------------------------------------------------ 素材
     def _build(self):
         c = self.c
-        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-        # 追光打在左边人物身上，右边留给面板
-        d = np.sqrt(((xx - 150) / 620.0) ** 2 + ((yy - 880) / 800.0) ** 2)
-        glow = np.clip(1 - d, 0, 1) ** 1.7
-        base = np.zeros((H, W, 3), np.float32)
-        base[:] = (27, 26, 25)
-        for i, v in enumerate((112, 94, 68)):
-            base[..., i] += glow * (v - 27)
-        self.theater = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8), "RGB")
-        self.theater_hot = Image.fromarray(np.clip(base + glow[..., None] * 34, 0, 255).astype(np.uint8), "RGB")
-        self.bg = self.theater
-
-        title = c.get("title", "")
-        size = self.fit("标题", title, 104, 952 - 44, "Black", floor=64)
-        self.title = text_img(title, size, WHITE, "Black", shadow=(0, 6, (0, 0, 0, 150), 8))
-        self.title_pos = (64, 148)
-        t_title = self.t(c.get("title_at"))
-        kws = list(c.get("kw", []))
-        if len(kws) > 3:
-            self.warn("标题下面的关键字 %d 个：只放前 3 个" % len(kws))
-            kws = kws[:3]
-        ksize = 40
-        while ksize > 30 and _kw_w(kws, ksize) > 952:
-            ksize -= 2
-        if _kw_w(kws, ksize) > 952:
-            self.warn("标题下面的关键字排不下：缩短文字")
-        elif ksize < 40:
-            self.note("标题下面的关键字偏长，字号收到 %d" % ksize)
-        x = 64
-        self.kw = []
-        for i, txt in enumerate(kws):
-            bg = YELLOW + (255,) if i == 0 else (255, 255, 255, 236)
-            img, p = chip(txt, ksize, bg, INK, pad_x=24, pad_y=13)
-            self.kw.append((img, x - p, 312 - p, t_title + 0.32 * (i + 1)))
-            x += img.width - 2 * p + 16
-
-        # 右侧讲解动画面板（占右边三分之二）
-        px, py, pw, ph = self.PX, self.PY, self.PW, self.PH
-        pan, p = rcard(pw, ph, radius=40, fill=(50, 48, 45, 240), blur=26, alpha=90, dy=14,
-                       border=(96, 90, 82, 255))
-        d = ImageDraw.Draw(pan)
-        d.ellipse([p + 40, p + 38, p + 96, p + 94], fill=YELLOW + (255,))
-        d.polygon([(p + 60, p + 51), (p + 60, p + 81), (p + 83, p + 66)], fill=INK)
-        d.text((p + 114, p + 36), c["panel"], font=font(self.fit("面板标题", c["panel"], 46, pw - 114 - 40, "Bold"), "Bold"),
-               fill=(240, 236, 228))
-        sx, sy, sw, sh = p + 36, p + 130, pw - 72, 330
-        d.rounded_rectangle([sx, sy, sx + sw, sy + sh], 24, fill=(24, 23, 22, 255),
-                            outline=(96, 90, 82, 255), width=2)
-        ty = p + 850
-        d.line([sx, ty, sx + sw, ty], fill=(96, 90, 82, 255), width=6)      # 进度条底轨
-        self.panel, self.panel_pos = pan, (px - p, py - p)
-        self.t_panel = self.t(c.get("panel_at"))
-        self.prog = (px + 36, py + 850, sw)
-
-        cols = ((240, 236, 228, 255), YELLOW + (255,), (150, 144, 136, 255), (240, 236, 228, 255))
-        widths = (420, 320, 230, 260)
-        rows = list(c.get("rows", []))
-        if len(rows) > MAX_ROWS:
-            self.warn("面板里的内容 %d 行：只画前 %d 行" % (len(rows), MAX_ROWS))
-            rows = rows[:MAX_ROWS]
+        bg = Image.new("RGB", (W, H), BG_BOT)
+        d = ImageDraw.Draw(bg)
+        for y in range(H):
+            k = y / (H - 1)
+            d.line([0, y, W, y], fill=tuple(int(a + (b - a) * k) for a, b in zip(BG_TOP, BG_BOT)))
+        bg = bg.convert("RGBA")
+        grid = Image.new("RGBA", (W, H), (255, 255, 255, 0))          # 很淡的网格
+        gd = ImageDraw.Draw(grid)
+        for x in range(0, W, 120):
+            gd.line([x, 0, x, H], fill=(255, 255, 255, 9))
+        for y in range(0, H, 120):
+            gd.line([0, y, W, y], fill=(255, 255, 255, 9))
+        bg.alpha_composite(grid)
+        self.bg = bg
+        self.kicker = None
+        if c.get("kicker"):
+            t = kit.text_img(c["kicker"], 30, ACC, "sans", "Medium")
+            img = Image.new("RGBA", (30 + t.width, max(40, t.height)), (0, 0, 0, 0))
+            ImageDraw.Draw(img).rectangle([0, img.height // 2 - 7, 13, img.height // 2 + 6], fill=ACC + (255,))
+            img.alpha_composite(t, (30, (img.height - t.height) // 2))
+            self.kicker = img
+        self.title = None
+        self.div_y = TITLE_Y + 60
+        if c.get("title"):
+            size = self.fit("标题", c["title"], 88, X1 - X0, "sans", "Bold", floor=56)
+            self.title, _, lines = kit.text_block(c["title"], size, TXT, X1 - X0, "sans", "Bold", line_h=1.24)
+            self.div_y = TITLE_Y + len(lines) * int(size * 1.24) + 40
+        self.lead = None
+        if (c.get("lead") or {}).get("text"):
+            t = kit.text_img(c["lead"]["text"], self.fit("引子", c["lead"]["text"], 52, X1 - X0 - 40, "sans", "Bold", floor=36),
+                             TXT, "sans", "Bold")
+            img = Image.new("RGBA", (26 + t.width, max(64, t.height)), (0, 0, 0, 0))
+            ImageDraw.Draw(img).rectangle([0, img.height // 2 - 28, 5, img.height // 2 + 27], fill=ACC + (255,))
+            img.alpha_composite(t, (26, (img.height - t.height) // 2))
+            self.lead = img
+        rows = list(c.get("rows") or [])
+        if len(rows) > ROW_MAX:
+            self.warn("数据行最多 %d 行，现在有 %d 行" % (ROW_MAX, len(rows)))
         self.rows = []
-        for i, it in enumerate(rows):
-            txt, cue = it if isinstance(it, (list, tuple)) else (it, None)
-            colr = cols[i % 4]
-            if txt:
-                size = self.fit("面板内容", txt, 40, sw - 72 - 28 - 20, "Bold", floor=30)
-                bar = Image.new("RGBA", (12, 34), colr)
-                tx = text_img(txt, size, colr, "Bold")
-                row = Image.new("RGBA", (28 + tx.width, max(34, tx.height)), (0, 0, 0, 0))
-                row.alpha_composite(bar, (0, (row.height - 34) // 2))
-                row.alpha_composite(tx, (28, (row.height - tx.height) // 2))
-            else:
-                row = Image.new("RGBA", (widths[i % 4], 34), colr)
-            self.rows.append((row, px + 72, py + 204 + i * 74, self.t(cue)))
+        for i, r in enumerate(rows[:ROW_MAX]):
+            num = kit.text_img("%02d" % (i + 1), 40, ACC, "sans", "Medium")
+            size = self.fit("第 %d 行" % (i + 1), r["text"], 70, X1 - X0 - 110, "sans", "Bold", floor=44)
+            txt = kit.text_img(r["text"], size, TXT, "sans", "Bold")
+            note = None
+            if r.get("note"):
+                ns = self.fit("第 %d 行注释" % (i + 1), r["note"], 38, X1 - X0 - 110, "sans", "Regular", floor=28)
+                note = kit.text_img(r["note"], ns, MUT, "sans", "Regular")
+            self.rows.append({"num": num, "text": txt, "note": note, "at": r.get("at"),
+                              "text_at": r.get("text_at"), "note_at": r.get("note_at")})
+        self.end = None
+        if (c.get("end") or {}).get("text"):
+            e = c["end"]
+            size = self.fit("收尾", e["text"], 96, X1 - X0, "sans", "Bold", floor=56)
+            self.end = kit.text_img(e["text"], size, TXT, "sans", "Bold")
+            self.end_at = e.get("at")
+        self.ring_img = kit.ring(AV_D + 20, 3, ACC + (170,), track=ACC + (60,))
 
-        chips = list(c.get("chips", []))
-        if len(chips) > MAX_CHIPS:
-            self.warn("面板下半部分的胶囊 %d 个：只画前 %d 个" % (len(chips), MAX_CHIPS))
-            chips = chips[:MAX_CHIPS]
-        self.chips = []
-        for i, it in enumerate(chips):
-            txt, cue = it if isinstance(it, (list, tuple)) else (it, None)
-            size = self.fit("面板胶囊", txt, 58, pw - 100, "Bold", floor=40)
-            img, cp = chip(txt, size, (YELLOW if i == 0 else WHITE) + (255,), INK, pad_x=34, pad_y=20)
-            self.chips.append((img, px + (pw - (img.width - 2 * cp)) // 2 - cp, py + 520 + i * 150 - cp, self.t(cue)))
+    # ------------------------------------------------------------ 时间
+    def _times(self):
+        self.row_t = []
+        for r in self.rows:
+            t0 = self.t(r["text_at"] or r["at"])
+            self.row_t.append((t0, self.t(r["note_at"]) if r["note_at"] else None))
+        self.lead_t = self.t((self.c.get("lead") or {}).get("at")) if self.lead is not None else None
+        self.end_t = self.t(self.end_at) if self.end is not None else 1e9
+        self.count = [kit.text_img("%02d / %02d" % (i + 1, len(self.rows)), 30, MUT, "sans", "Medium")
+                      for i in range(len(self.rows))]
 
-        self.sub_tag = None
-        if c.get("sub_tag"):
-            tg, _ = chip(c["sub_tag"], 34, ACCENT + (255,), WHITE, pad_x=20, pad_y=10, shadow=False)
-            self.sub_tag, self.sub_tag_pos = tg, (W - 70 - tg.width, 1478)
-            self.t_sub = self.t(c.get("sub_tag_at"))
+    # ------------------------------------------------------------ 画面
+    def draw_avatar(self, canvas, frame, n, t, motion):
+        kit.paste(canvas, self.ring_img, AV_XY[0] - 10, AV_XY[1] - 10)
+        kit.paste(canvas, self.avatar(frame, AV_D), *AV_XY)
 
-    def schedule(self):
-        out = [(None, "标题", self.cue("title_at"))]
-        out += [("关键字", "  关键字 %d" % (i + 1), t0) for i, (img, x, y, t0) in enumerate(self.kw)]
-        out.append((None, "右侧面板", self.t_panel))
-        out += [("面板内容", "  面板内容 %d" % (i + 1), t0) for i, (row, x, y, t0) in enumerate(self.rows)]
-        out += [("面板胶囊", "  面板胶囊 %d" % (i + 1), t0) for i, (img, x, y, t0) in enumerate(self.chips)]
-        if self.sub_tag is not None:
-            out.append((None, "字幕标签", self.t_sub))
+    def _draw(self, canvas, n, t, motion):
+        if self.kicker is not None:
+            kit.paste(canvas, self.kicker, X0, KICK_Y - self.kicker.height / 2, prog(t, 0.0, 0.4) if motion else 1.0)
+        if self.title is not None:
+            p = prog(t, 0.1, 0.5) if motion else 1.0
+            kit.paste(canvas, self.title, X0 - 6, TITLE_Y - 6 + 12 * (1 - ease_out(p)), p)
+        kit.paint(canvas, [X0, self.div_y, X1, self.div_y + 2], (255, 255, 255), 0.1)
+        gone = prog(t, self.end_t, 0.35) if motion else (1.0 if self.end is not None else 0.0)   # 收尾：数据行退场
+        first = self.row_t[0][0] if self.row_t else 1e9
+        y = self.div_y + 46
+        if self.lead is not None:                                         # 引子：第一行出现后变暗
+            p = prog(t, self.lead_t, 0.4) if motion else 1.0
+            op = (1 - 0.58 * (prog(t, first, 0.4) if motion else 0.0)) * (1 - gone)
+            if p > 0 and op > 0:
+                kit.paste(canvas, self.lead, X0, y + 14 * (1 - ease_out(p)), p * op)
+            y += LEAD_H
+        row_h = min(ROW_H, (AV_XY[1] - 40 - y) // max(1, len(self.rows)))
+        for i, (r, (t0, tn)) in enumerate(zip(self.rows, self.row_t)):
+            nxt = self.row_t[i + 1][0] if i + 1 < len(self.rows) else 1e9
+            dim = prog(t, nxt, 0.4) if motion else 0.0                 # 下一行出现后，这一行变暗
+            op = (1 - 0.58 * dim) * (1 - gone)
+            if op > 0:
+                p = prog(t, t0, 0.4) if motion else 1.0
+                rise = 14 * (1 - ease_out(p))
+                if p > 0:
+                    kit.paste(canvas, r["num"], X0, y + 16 + rise, p * op)
+                    kit.paste(canvas, r["text"], X0 + 106, y + rise, p * op)
+                    kit.paint(canvas, [X0, y + row_h - 22, X1, y + row_h - 20], (255, 255, 255), 0.1 * op)
+                if r["note"] is not None and tn is not None:
+                    q = prog(t, tn, 0.4) if motion else 1.0
+                    if q > 0:
+                        kit.paste(canvas, r["note"], X0 + 106, y + 102 + 8 * (1 - ease_out(q)), q * op)
+            y += row_h
+        cur = -1
+        for i, (t0, _) in enumerate(self.row_t):
+            if t >= t0:
+                cur = i
+        if cur >= 0 and gone < 1:                                      # 右上角：第几行 / 共几行
+            kit.paste(canvas, self.count[cur], X1 - self.count[cur].width, KICK_Y - self.count[cur].height / 2,
+                      (1 - gone) * (prog(t, self.row_t[cur][0], 0.4) if motion else 1.0))
+        if self.end is not None:                                       # 收尾一句话
+            p = prog(t, self.end_t + 0.15, 0.5) if motion else 1.0
+            if p > 0:
+                rise = 14 * (1 - ease_out(p))
+                kit.paste(canvas, self.end, 540 - self.end.width / 2, END_Y - self.end.height / 2 + rise, p)
+                kit.paint(canvas, [540 - 60, END_Y + 92 + rise, 540 + 60, END_Y + 99 + rise], ACC, p)
+        lvl = self.level(n) if motion else 0.5                         # 声波：跟着音量起伏
+        cy = AV_XY[1] + AV_D / 2
+        for i in range(WAVE_N):
+            w = 0.5 + 0.5 * math.sin(n * (0.31 + 0.05 * i) + i * 2.1)
+            h = 8 + 70 * lvl * w
+            x = WAVE_X + i * (WAVE_W + WAVE_GAP)
+            kit.paint(canvas, [x, cy - h / 2, x + WAVE_W, cy + h / 2], ACC, 0.45 + 0.55 * lvl)
+        if self.tl is not None:                                         # 细进度线
+            kit.paint(canvas, [0, H - 6, W, H - 2], (255, 255, 255), 0.1)
+            kit.paint(canvas, [0, H - 6, W * min(1.0, t / self.tl.out_dur), H - 2], ACC)
+
+    # ------------------------------------------------------------ 声音
+    def sfx(self):
+        if self.tl is None:
+            return []
+        out = [(t0, "tick", -17) for t0, _ in self.row_t]
+        if self.end is not None:
+            out.append((self.end_t + 0.15, "click", -15))
         return out
 
-    def background(self, t=0.0, motion=True):
-        if motion and self.T is not None and self.c.get("heavy_at"):
-            t0 = self.cue("heavy_at")
-            if t >= t0:
-                return Image.blend(self.theater, self.theater_hot, bump((t - t0) / 1.3))
-        return self.theater
-
-    def pose_at(self, t, motion):
-        p = (self.S, self.X, self.Y, self.STROKE, self.FADE)
-        if motion and self.T is not None and self.c.get("heavy_at"):
-            t0 = self.cue("heavy_at")
-            if t >= t0:
-                # 以头部为中心轻轻放大一下
-                k = 1 + 0.06 * bump((t - t0) / 0.8)
-                p = (p[0] * k, p[1] - 710 * p[0] * (k - 1), p[2] - 450 * p[0] * (k - 1), p[3], p[4])
-        return p
-
-    def elements(self, canvas, t, motion):
-        draw_el(canvas, self.panel, *self.panel_pos, t, self.t_panel, 0.45, "slide", motion)
-        for row, x, y, t0 in self.rows:
-            draw_el(canvas, row, x, y, t, t0, 0.4, "wipe", motion)
-        if t >= self.t_panel:
-            # 进度条：跟着成片进度走（像在播一段演示）
-            k = 0.45 if not self.dur else clamp01(t / self.dur)
-            x0, y0, sw = self.prog
-            ov = Image.new("RGBA", (sw + 40, 40), (0, 0, 0, 0))
-            d = ImageDraw.Draw(ov)
-            d.line([0, 20, sw, 20], fill=YELLOW + (255,), width=6)
-            kx = int(sw * k)
-            d.ellipse([kx - 16, 4, kx + 16, 36], fill=WHITE + (255,))
-            paste(canvas, ov, x0, y0 - 20)
-        for img, x, y, t0 in self.chips:
-            draw_el(canvas, img, x, y, t, t0, 0.32, "pop", motion)
-        draw_el(canvas, self.title, *self.title_pos, t, self.cue("title_at"), 0.45, "drop", motion)
-        for img, x, y, t0 in self.kw:
-            draw_el(canvas, img, x, y, t, t0, 0.32, "pop", motion)
-        if self.sub_tag is not None:
-            op = 1.0
-            if self.T is not None and self.dur is not None:
-                op = 1 - clamp01((t - (self.t_sub + 2.6)) / 0.4)
-            if op > 0.004:
-                draw_el(canvas, self.sub_tag, *self.sub_tag_pos, t, self.t_sub, 0.3, "pop", motion, op)
+    def schedule(self):
+        out = []
+        if self.lead is not None:
+            out.append((None, "引子", self.lead_t))
+        out += [("数据行", "数据行 %d" % (i + 1), self.row_t[i][0]) for i in range(len(self.rows))]
+        if self.end is not None:
+            out.append((None, "收尾", self.end_t))
+        return out

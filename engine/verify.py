@@ -42,6 +42,8 @@ def main(argv=None):
     if len(argv) != 1:
         raise SystemExit("用法：python engine/koubo.py verify <成片.mp4>")
     path = argv[0]
+    if not os.path.isfile(path):
+        raise SystemExit("文件不存在：%s" % path)
     problems = []
 
     print("文件 %s  %.1fMB" % (os.path.basename(path), os.path.getsize(path) / 1e6))

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>模板库</title>
-  <meta name="description" content="把口播视频交给 agent，说一句「用哪套模板」，就能得到成片。">
+  <title>口播剪辑模板库</title>
+  <meta name="description" content="把一条口播视频交给 AI agent，说一句「用哪套模板」，就得到一条套好固定版式的竖屏成片。">
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -13,9 +13,9 @@
 
   <header class="hero">
     <div class="wrap">
-      <span class="hero__mark" aria-hidden="true"></span>
-      <h1 class="hero__title" id="lib-name"></h1>
-      <p class="hero__lede">把口播视频交给 agent，说一句「用哪套模板」，就能得到成片。</p>
+      <span class="hero__mark" id="hero-mark" aria-hidden="true"></span>
+      <h1 class="hero__title" id="lib-name">口播剪辑模板库</h1>
+      <p class="hero__lede">把一条口播视频交给 AI agent，说一句「用哪套模板」，就得到一条套好固定版式的竖屏成片。</p>
       <ul class="hero__meta" role="list">
         <li>
           <a class="link" id="repo-link" href="#">
@@ -24,19 +24,39 @@
           </a>
         </li>
         <li><span class="label">成片规格</span><span id="canvas"></span></li>
+        <li><span class="label">模板</span><span><span id="tpl-count"></span> 套</span></li>
       </ul>
     </div>
   </header>
 
   <main id="main">
+    <section class="section" id="map" aria-labelledby="h-map">
+      <div class="wrap map">
+        <div class="map__intro">
+          <h2 id="h-map">五套模板风格定位地图</h2>
+          <p>横轴从理性到感性，纵轴从克制到花哨。点一个色点（或按 Tab 选中后按回车），下面就切到那一套。</p>
+          <p class="map__current" id="map-current"></p>
+        </div>
+        <figure class="map__fig">
+          <svg class="map__svg" id="map-svg" viewBox="0 0 480 456" role="group" aria-labelledby="map-svg-title map-svg-desc">
+            <title id="map-svg-title">五套模板风格定位地图</title>
+            <desc id="map-svg-desc">横轴从理性到感性，纵轴从克制到花哨；五个色点分别是五套模板，可以点击或按回车选中。</desc>
+          </svg>
+          <figcaption class="map__cap">色点越靠右越感性，越靠上越花哨。</figcaption>
+        </figure>
+        <ul class="legend" id="legend" role="list"></ul>
+      </div>
+    </section>
+
     <section class="section" id="templates" aria-labelledby="h-templates">
       <div class="wrap">
         <div class="section__head">
-          <h2 id="h-templates">模板</h2>
-          <p class="section__note">共 <span id="tpl-count"></span> 套</p>
+          <h2 id="h-templates">五套模板</h2>
+          <p class="section__note">技法包锁死，agent 只填内容</p>
         </div>
         <p class="notice" id="notice" role="alert" hidden></p>
-        <div class="grid" id="cards"></div>
+        <div class="tabs" id="tablist" role="tablist" aria-label="五套模板"></div>
+        <div id="panels"></div>
       </div>
     </section>
 
@@ -55,7 +75,7 @@
             <span class="step__num" aria-hidden="true">2</span>
             <h3>对 agent 说一句</h3>
             <p class="example" id="example"></p>
-            <p id="alias-note"></p>
+            <p id="alias-note">模板名写编号也行（"T1"）。</p>
           </li>
           <li class="step">
             <span class="step__num" aria-hidden="true">3</span>
@@ -73,9 +93,9 @@
         </div>
         <ol class="flow" role="list">
           <li><span class="flow__n" aria-hidden="true">1</span><span>克隆仓库</span></li>
-          <li><span class="flow__n" aria-hidden="true">2</span><span>检查环境</span></li>
+          <li><span class="flow__n" aria-hidden="true">2</span><span>查环境</span></li>
           <li><span class="flow__n" aria-hidden="true">3</span><span>词级转录</span></li>
-          <li><span class="flow__n" aria-hidden="true">4</span><span>生成内容模块并提炼画面文字</span></li>
+          <li><span class="flow__n" aria-hidden="true">4</span><span>生成内容模块并填画面文字</span></li>
           <li><span class="flow__n" aria-hidden="true">5</span><span>自检</span></li>
           <li><span class="flow__n" aria-hidden="true">6</span><span>出版式拼图自查</span></li>
           <li><span class="flow__n" aria-hidden="true">7</span><span>渲染</span></li>
@@ -91,9 +111,12 @@
           <h2 id="h-env">环境要求</h2>
         </div>
         <ul class="env" role="list">
-          <li><strong>Python 3.9+</strong> 和 <strong>ffmpeg</strong>：所有模板都要。</li>
-          <li><strong>onnxruntime</strong>：<span id="env-matte"></span> 需要抠图。首次运行会自动下载约 15 MB 的抠图模型，纯 CPU 约 3 帧/秒。</li>
-          <li><span id="env-nomatte"></span> 不需要抠图。</li>
+          <li><strong>Python 3.9+</strong> 和 <strong>ffmpeg</strong>（<code>ffmpeg</code>、<code>ffprobe</code> 都在 PATH 里）：所有模板都要。</li>
+          <li><strong>numpy</strong> 和 <strong>Pillow</strong>：<code>pip install -r requirements.txt</code>。</li>
+          <li>不需要抠图模型，也不需要 GPU。</li>
+          <li>字体随仓库分发；音效现场合成，仓库里没有音频文件。</li>
+          <li>转录：有 <code>ELEVENLABS_API_KEY</code> 用云端 Scribe（要 <code>requests</code>）；否则装 <code>faster-whisper</code> 本地转；已有词级转录 JSON 可以直接导入。</li>
+          <li><code>python engine/koubo.py doctor</code> 会检查以上所有东西。</li>
         </ul>
       </div>
     </section>

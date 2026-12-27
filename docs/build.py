@@ -20,9 +20,10 @@ TARGET = SITE / "templates.js"
 
 ROOT_FIELDS = ("name", "repo", "updated", "canvas", "prompt", "templates")
 TEMPLATE_FIELDS = (
-    "id", "dir", "name", "aliases", "tagline", "style",
-    "best_for", "not_for", "needs", "speed", "preview", "spec",
+    "id", "dir", "name", "tagline", "color", "frame", "map", "summary",
+    "for", "not_for", "pack", "speed", "previews", "spec",
 )
+PACKS = ("rhythm", "motion", "sound")
 
 
 def fail(message: str) -> NoReturn:
@@ -51,15 +52,12 @@ def load() -> dict:
         missing = [key for key in TEMPLATE_FIELDS if key not in tpl]
         if missing:
             fail("第 %d 套模板缺少字段：%s" % (index, ", ".join(missing)))
-        # gallery 可省；给了就是一组 {src, label}，页面在主图下面放缩略图
-        gallery = tpl.get("gallery", [])
-        if not isinstance(gallery, list):
-            fail("第 %d 套模板的 gallery 必须是数组" % index)
-        for shot in gallery:
-            if not isinstance(shot, dict) or not isinstance(shot.get("src"), str) or not shot["src"].strip():
-                fail("第 %d 套模板的 gallery 每一项都要有 src" % index)
-            if "label" in shot and not isinstance(shot["label"], str):
-                fail("第 %d 套模板的 gallery 的 label 必须是字符串" % index)
+        pack = tpl["pack"]
+        if not isinstance(pack, dict) or any(not isinstance(pack.get(k), list) for k in PACKS):
+            fail("第 %d 套模板的 pack 要有 %s 三个数组" % (index, " / ".join(PACKS)))
+        previews = tpl["previews"]
+        if not isinstance(previews, list) or not previews or not all(isinstance(p, str) and p.strip() for p in previews):
+            fail("第 %d 套模板的 previews 必须是一组图片路径" % index)
     return data
 
 

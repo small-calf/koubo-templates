@@ -1,158 +1,209 @@
-"""T4 分屏讲解流：上面是原片窗口，下面是纸面要点。
+"""T4 清爽知识风：小头像讲解画面。亮底 + 青绿强调；章节圆形划像、要点列表擦除揭示、打勾、分段进度。
 
-不抠图、不做底片、不配音效，只依赖 ffmpeg + Pillow。
-画面：纸白底；上方一个圆角窗口放原片（按脸的位置裁出上半身），字幕压在窗口底部；
-下方纸面一段一个要点：小标签 + 大标题 + 最多三行短句，说到哪行出哪行；讲完一段换下一段。
+技法包（锁死）：
+  转场节奏  圆形划像（每条要点一张章节卡，再缩回成序号圆点）/ 淡入 / 结论条滑入
+  动效文字  要点列表擦除揭示 / 打勾（讲完一条勾一条）/ 分段进度 / 序号圆点
+  声音      chime / tick / click
 
-内容模块里的 T4 = {
-    "focus_y": 560,                      # 原片里脸中心的 y（像素）：窗口按它裁上半身（可省，默认 560）
-    "sections": [                        # 2~6 段，一段一个要点；第一段的 at 可省 = 一开场
-        {"at": "今天教你", "label": "技巧", "title": "三个AI剪辑技巧",
-         "lines": [("自动抠像", "自动抠像"), ("智能字幕", "智能字幕"), ("一键成片", "一键成片")]},
-        {"at": "第一", "title": "自动抠像", "lines": [("人物和背景直接分开", "人物和背景直接分开")]},
+内容模块：
+T4 = {
+    "kicker": "AI 上字幕 · 避坑",                       # 头像旁的小标（固定词，不要求出自文案）
+    "title": "AI一键上字幕真的靠谱吗",                    # 大标题
+    "lead": {"at": "出错的概率", "text": "出错的概率还是很大"},       # 标题下的一句引子（可省）
+    "points": [                                         # 要点，最多 4 条；讲到哪条出哪条
+        {"at": "第一种", "text": "同音字", "note": "“登录” → “灯镀”", "note_at": "它给你识别成"},
+        {"at": "第二种", "text": "人名", "note": "比较出名的那种人", "note_at": "如果你不是比较出名"},
+        {"at": "第三种", "text": "专业词汇", "note": "没法跟你的上下文去判断", "note_at": "AI没法跟你的上下文"},
     ],
+    "end": {"at": "把稿子直接丢给它", "text": "把稿子直接丢给它"},      # 结论条（可省）
 }
 """
-from PIL import Image, ImageDraw, ImageFilter
+import math
 
-from tpl_core import ACCENT, H, INK, MUTED, PAPER, W, WHITE, chip, clamp01, draw_el, fit_text, text_img
+from PIL import Image, ImageDraw
 
-WIN_X, WIN_Y, WIN_W, WIN_H, WIN_R = 40, 64, 1000, 940, 48
-SRC_H = int(round(WIN_H * W / WIN_W))          # 窗口对应原片里多高（按宽度等比缩放）
-SUB_CY = 938                                   # 字幕压在窗口底部
-PANEL_X = 64
-LABEL_Y, TITLE_Y, LINE_Y0, LINE_PITCH = 1060, 1128, 1290, 96
-TITLE_SIZE, TITLE_MAXW, TITLE_FLOOR = 84, 952, 56
-LINE_SIZE, LINE_MAXW, LINE_FLOOR = 56, 880, 40
-LABEL_SIZE, COUNT_SIZE = 38, 40
-MAX_SECTIONS, MAX_LINES = 6, 3
-FOCUS_K = 0.45                                 # 脸落在窗口高度的 45% 处
-TXT_PAD = 6                                    # text_img 四周留的边
+import kit
+from kit import H, W, ease_io, ease_out, prog
+from tpl_base import Template
+
+ACC = (93, 202, 165)
+TXT = (22, 33, 30)
+MUT = (104, 120, 115)
+DONE = (168, 182, 177)
+TRACK = (218, 228, 225)
+BG = (245, 248, 247)
+WHITE = (255, 255, 255)
+X0, X1 = 90, 990
+AV_D, AV_XY = 110, (90, 150)
+TITLE_Y = 300
+PTS_Y, PTS_H, PTS_MAX = 520, 224, 4
+BANNER_Y = 1340
+EXPAND, HOLD, SHRINK = 0.42, 0.73, 0.36        # 圆形划像：展开 / 停留 / 缩回
+SEG_W, SEG_GAP = 60, 10
 
 
-class T4:
-    S, X, Y, STROKE, FADE = 1.0, 0.0, 0.0, 0.0, 0.0      # 没有人物层：这些只是给 --dump 打印用
-    SUB_CY = SUB_CY
+class T4(Template):
+    KIND = "T4"
+    NAME = "清爽知识风"
+    FULL = False
 
-    def __init__(self, plates=None, T=None, content=None, pose=None, dur=None):
-        self.T = T
-        self.dur = dur
-        self.warnings = []
-        self.notes = []
-        self.c = dict(content or {})
-        self._build()
-
-    def warn(self, msg):
-        self.warnings.append(msg)
-
-    def note(self, msg):
-        self.notes.append(msg)
-
-    def t(self, phrase):
-        """cue 短语 → 时间；没给 cue 或 T 为 None（--all）时返回 -1e9（元素一开场就在）。"""
-        if self.T is None or not phrase:
-            return -1e9
-        return self.T(phrase)
-
+    # ------------------------------------------------------------ 素材
     def _build(self):
         c = self.c
-        # 每帧不变的部分先做好：纸面、窗口的投影、窗口的圆角遮罩、行首的小竖条
-        self.bg = Image.new("RGBA", (W, H), PAPER + (255,))
-        sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        ImageDraw.Draw(sh).rounded_rectangle([WIN_X, WIN_Y + 16, WIN_X + WIN_W, WIN_Y + WIN_H + 16], WIN_R,
-                                             fill=(30, 24, 18, 80))
-        self.bg.alpha_composite(sh.filter(ImageFilter.GaussianBlur(30)))
-        ImageDraw.Draw(self.bg).line([PANEL_X, 1046, W - PANEL_X, 1046], fill=(236, 230, 220, 255), width=3)
-        self.mask = Image.new("L", (WIN_W, WIN_H), 0)
-        ImageDraw.Draw(self.mask).rounded_rectangle([0, 0, WIN_W - 1, WIN_H - 1], WIN_R, fill=255)
-        bar = Image.new("RGBA", (8, 40), (0, 0, 0, 0))
-        ImageDraw.Draw(bar).rounded_rectangle([0, 0, 7, 39], radius=4, fill=ACCENT + (255,))
-        self.bullet = bar
+        self.bg = Image.new("RGBA", (W, H), BG + (255,))
+        self.av_base, self.av_pad = kit.shadowed(kit.disc(AV_D + 16, WHITE + (255,)), blur=14, alpha=55, dy=6,
+                                                 color=(20, 40, 34))
+        self.av_ring = kit.ring(AV_D + 32, 4, ACC + (255,))
+        self.kicker = kit.text_img(c["kicker"], 32, MUT, "sans", "Medium") if c.get("kicker") else None
+        self.title = None
+        self.title_h = 0
+        if c.get("title"):
+            size = self.fit("标题", c["title"], 84, X1 - X0, "sans", "Bold", floor=56)
+            self.title, _, lines = kit.text_block(c["title"], size, TXT, X1 - X0, "sans", "Bold", line_h=1.24)
+            self.title_h = len(lines) * int(size * 1.24)
+        self.lead = None
+        if (c.get("lead") or {}).get("text"):
+            self.lead = kit.text_img(c["lead"]["text"], self.fit("引子", c["lead"]["text"], 42, X1 - X0, "sans", "Regular", floor=32),
+                                     MUT, "sans", "Regular")
+        pts = list(c.get("points") or [])
+        if len(pts) > PTS_MAX:
+            self.warn("要点最多 %d 条，现在有 %d 条" % (PTS_MAX, len(pts)))
+        self.pts = []
+        for i, p in enumerate(pts[:PTS_MAX]):
+            size = self.fit("要点 %d" % (i + 1), p["text"], 64, X1 - X0 - 100, "sans", "Bold", floor=44)
+            num = kit.text_img(str(i + 1), 32, WHITE, "sans", "Bold")
 
-        raw = list(c.get("sections") or [])
-        if not raw:
-            self.warn("sections 是空的：至少要有一段")
-        if len(raw) > MAX_SECTIONS:
-            self.warn("sections 有 %d 段：只画前 %d 段" % (len(raw), MAX_SECTIONS))
-        secs = []
-        for i, s in enumerate(raw[:MAX_SECTIONS]):
-            lab = lab_pad = None
-            if s.get("label"):
-                lab, lab_pad = chip(s["label"], LABEL_SIZE, ACCENT + (255,), WHITE, pad_x=24, pad_y=12, shadow=False)
-            title = s.get("title") or ""
-            t_img = None
-            if not title:
-                self.warn("第 %d 段没有 title" % (i + 1))
-            else:
-                size, ok = fit_text(title, TITLE_SIZE, TITLE_MAXW, "Black", floor=TITLE_FLOOR)
-                if not ok:
-                    self.warn("第 %d 段标题 %r 排不下：缩短到 12 个字以内" % (i + 1, title))
-                elif size < TITLE_SIZE:
-                    self.note("第 %d 段标题 %r 偏长，字号收到 %d" % (i + 1, title, size))
-                t_img = text_img(title, size, INK, "Black")
-            raw_lines = list(s.get("lines") or [])
-            if len(raw_lines) > MAX_LINES:
-                self.warn("第 %d 段有 %d 行：只画前 %d 行" % (i + 1, len(raw_lines), MAX_LINES))
-            lines = []
-            for j, ln in enumerate(raw_lines[:MAX_LINES]):
-                txt, cue = (ln[0], ln[1]) if isinstance(ln, (list, tuple)) else (ln, None)
-                size, ok = fit_text(txt, LINE_SIZE, LINE_MAXW, "Bold", floor=LINE_FLOOR)
-                if not ok:
-                    self.warn("第 %d 段第 %d 行 %r 排不下：缩短" % (i + 1, j + 1, txt))
-                elif size < LINE_SIZE:
-                    self.note("第 %d 段第 %d 行 %r 偏长，字号收到 %d" % (i + 1, j + 1, txt, size))
-                lines.append({"text": txt, "img": text_img(txt, size, INK, "Bold"), "t0": self.t(cue or txt)})
-            secs.append({"title": title, "t0": self.t(s.get("at")), "label": lab, "label_pad": lab_pad,
-                         "title_img": t_img, "lines": lines, "t1": 1e9})
-        for a, b in zip(secs, secs[1:]):
-            a["t1"] = b["t0"]
-        if self.T is None:                              # --all 看完整版式：第一段不消失
-            for s in secs:
-                s["t1"] = 1e9
-        if self.T is not None:
-            for k, (a, b) in enumerate(zip(secs, secs[1:])):
-                if b["t0"] <= a["t0"] + 0.3:
-                    self.warn("第 %d 段和第 %d 段的时间对不上（at 要按口播顺序写）" % (k + 1, k + 2))
-            for i, s in enumerate(secs):
-                for j, ln in enumerate(s["lines"]):
-                    if ln["t0"] >= s["t1"]:
-                        self.warn("第 %d 段第 %d 行 %r 的 cue 在这一段结束之后：cue 短语要写在这一段的话里"
-                                  % (i + 1, j + 1, ln["text"]))
-        self.secs = secs
-        self.counts = [text_img("%02d / %02d" % (i + 1, len(secs)), COUNT_SIZE, MUTED, "Bold") for i in range(len(secs))]
-        fy = c.get("focus_y", 560)
-        self.crop_top = int(min(max(fy - FOCUS_K * SRC_H, 0), H - SRC_H))
+            def row(circle, text):
+                img = Image.new("RGBA", (98 + text.width, 96), (0, 0, 0, 0))
+                img.alpha_composite(circle, (0, 16))
+                img.alpha_composite(text, (98, 8))
+                return img
+
+            live = row(kit.disc(64, ACC + (255,)), kit.text_img(p["text"], size, TXT, "sans", "Bold"))
+            live.alpha_composite(num, (32 - num.width // 2, 48 - num.height // 2))
+            done = row(kit.disc(64, DONE + (255,)), kit.text_img(p["text"], size, DONE, "sans", "Bold"))
+            note = None
+            if p.get("note"):
+                ns = self.fit("要点 %d 注释" % (i + 1), p["note"], 38, X1 - X0 - 100, "sans", "Regular", floor=28)
+                note = kit.text_img(p["note"], ns, MUT, "sans", "Regular")
+            cs = self.fit("章节卡 %d" % (i + 1), p["text"], 92, 860, "sans", "Bold", floor=56)
+            card = Image.new("RGBA", (900, 440), (0, 0, 0, 0))
+            big = kit.text_img("%02d" % (i + 1), 230, WHITE, "sans", "Black")
+            ct = kit.text_img(p["text"], cs, WHITE, "sans", "Bold")
+            card.alpha_composite(big, (450 - big.width // 2, 0))
+            card.alpha_composite(ct, (450 - ct.width // 2, 320))
+            self.pts.append({"live": live, "done": done, "note": note, "card": card, "at": p.get("at"),
+                             "note_at": p.get("note_at")})
+        self.banner = None
+        if (c.get("end") or {}).get("text"):
+            e = c["end"]
+            size = self.fit("结论条", e["text"], 56, 820, "sans", "Bold", floor=40)
+            t = kit.text_img(e["text"], size, WHITE, "sans", "Bold")
+            img = kit.rrect(X1 - X0, 116, 30, ACC + (255,))
+            img.alpha_composite(t, ((img.width - t.width) // 2, (img.height - t.height) // 2))
+            self.banner = img
+
+    # ------------------------------------------------------------ 时间
+    def _times(self):
+        n = len(self.pts)
+        self.pt_t = []
+        for p in self.pts:
+            t0 = self.t(p["at"])
+            land = t0 + EXPAND + HOLD + SHRINK - 0.18            # 圆缩回去时，这一行擦出来
+            tn = self.t(p["note_at"]) if p["note_at"] else land + 0.5
+            self.pt_t.append((t0, land, max(tn, land + 0.1)))
+        if self.banner is not None:
+            self.end_t = self.t((self.c.get("end") or {}).get("at"))
+        else:
+            self.end_t = self.tl.out_dur - 1.2 if self.tl else -1e9
+        self.lead_t = self.t((self.c.get("lead") or {}).get("at")) if self.lead is not None else None
+        self.check_t = [self.pt_t[i + 1][0] if i + 1 < n else self.end_t for i in range(n)]
+        self.seg_end = [self.pt_t[i + 1][0] if i + 1 < n else self.end_t for i in range(n)]
+        self.block_h = min(PTS_H, (BANNER_Y - 40 - PTS_Y) // max(1, n))
+
+    def draw_avatar(self, canvas, frame, n, t, motion):
+        pass                                           # 头像在最上层画（盖在圆形划像上面）
+
+    # ------------------------------------------------------------ 画面
+    def _draw(self, canvas, n, t, motion):
+        if self.title is not None:
+            p = prog(t, 0.1, 0.5) if motion else 1.0
+            kit.paste(canvas, kit.wipe(self.title, p) if p < 1 else self.title, X0 - 6, TITLE_Y - 6)
+        if self.lead is not None:
+            p = prog(t, self.lead_t, 0.5) if motion else 1.0
+            if p > 0:
+                kit.paste(canvas, kit.wipe(self.lead, p) if p < 1 else self.lead, X0 - 6, TITLE_Y + self.title_h + 22)
+        d = ImageDraw.Draw(canvas)
+        for i, p in enumerate(self.pts):
+            t0, land, tn = self.pt_t[i]
+            y = PTS_Y + i * self.block_h
+            rp = prog(t, land, 0.45) if motion else 1.0                 # 擦除揭示
+            if rp <= 0:
+                continue
+            cp = prog(t, self.check_t[i], 0.3) if motion else 0.0       # 讲完：打勾、变灰
+            img = kit.wipe(p["live"], rp) if rp < 1 else p["live"]
+            kit.paste(canvas, img, X0, y, 1 - cp)
+            if cp > 0:
+                kit.paste(canvas, p["done"], X0, y, cp)
+                kit.paste(canvas, kit.check(40, WHITE, p=cp), X0 + 12, y + 28, min(1.0, cp * 3))
+            if p["note"] is not None:
+                np_ = prog(t, tn, 0.45) if motion else 1.0
+                if np_ > 0:
+                    kit.paste(canvas, kit.wipe(p["note"], np_) if np_ < 1 else p["note"], X0 + 92, y + 98)
+        if self.tl is not None:                                         # 圆形划像
+            for i, p in enumerate(self.pts):
+                u = t - self.pt_t[i][0]
+                if u < 0 or u >= EXPAND + HOLD + SHRINK:
+                    continue
+                cx, cy = X0 + 32, PTS_Y + i * self.block_h + 48
+                rmax = max(math.hypot(cx - x, cy - y) for x in (0, W) for y in (0, H)) + 20
+                if u < EXPAND:
+                    r, op = 32 + (rmax - 32) * ease_out(u / EXPAND), prog(u, EXPAND * 0.55, EXPAND * 0.45)
+                elif u < EXPAND + HOLD:
+                    r, op = rmax, 1.0
+                else:
+                    r, op = rmax + (32 - rmax) * ease_io((u - EXPAND - HOLD) / SHRINK), 1 - prog(u, EXPAND + HOLD, 0.12)
+                d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=ACC + (255,))
+                if op > 0:
+                    kit.paste(canvas, p["card"], 540 - p["card"].width / 2, 610, op)
+        if self.banner is not None:                                     # 结论条：从下面滑上来
+            p = prog(t, self.end_t, 0.4) if motion else 1.0
+            if p > 0:
+                kit.paste(canvas, self.banner, X0, BANNER_Y + 40 * (1 - ease_out(p)), p)
+        kit.paste(canvas, self.av_base, AV_XY[0] - 8 - self.av_pad, AV_XY[1] - 8 - self.av_pad)
+        kit.paste(canvas, self.avatar(self._frame, AV_D), *AV_XY)
+        if motion:                                                      # 说话时头像外圈亮一下
+            kit.paste(canvas, self.av_ring, AV_XY[0] - 16, AV_XY[1] - 16, 0.2 + 0.8 * self.level(n))
+        if self.kicker is not None:
+            kit.paste(canvas, self.kicker, AV_XY[0] + AV_D + 30, AV_XY[1] + AV_D / 2 - self.kicker.height / 2)
+        nseg = len(self.pts)                                            # 分段进度
+        for i in range(nseg):
+            x = X1 - (nseg - i) * (SEG_W + SEG_GAP) + SEG_GAP
+            kit.paint(canvas, [x, 201, x + SEG_W, 209], TRACK)
+            f = prog(t, self.pt_t[i][0], max(0.1, self.seg_end[i] - self.pt_t[i][0])) if motion else 1.0
+            if f > 0:
+                kit.paint(canvas, [x, 201, x + SEG_W * f, 209], ACC)
+
+    def render(self, frame, n, t, motion=True):
+        self._frame = frame
+        return super().render(frame, n, t, motion)
+
+    # ------------------------------------------------------------ 声音
+    def sfx(self):
+        if self.tl is None:
+            return []
+        out = [(t0, "chime", -15) for t0, _, _ in self.pt_t]
+        out += [(tn, "tick", -19) for _, _, tn in self.pt_t]
+        out += [(tc, "click", -21) for tc in self.check_t]
+        if self.banner is not None:
+            out.append((self.end_t, "chime", -15))
+        return out
 
     def schedule(self):
         out = []
-        for i, s in enumerate(self.secs):
-            g = "第 %d 段" % (i + 1)
-            out.append((g, s["title"], s["t0"]))
-            for ln in s["lines"]:
-                out.append((g, "  " + ln["text"], ln["t0"]))
+        if self.lead is not None:
+            out.append((None, "引子", self.lead_t))
+        out += [("要点", "要点 %d" % (i + 1), self.pt_t[i][0]) for i in range(len(self.pts))]
+        if self.banner is not None:
+            out.append((None, "结论条", self.end_t))
         return out
-
-    def render(self, frame, am, t, motion, person):
-        canvas = self.bg.copy()
-        win = frame.crop((0, self.crop_top, W, self.crop_top + SRC_H)).resize((WIN_W, WIN_H), Image.LANCZOS)
-        canvas.paste(win, (WIN_X, WIN_Y), self.mask)
-        secs = self.secs if self.T is not None else self.secs[:1]      # --all 看完整版式：只显示第一段
-        for i, s in enumerate(secs):
-            if t < s["t0"] or t > s["t1"] + 0.25:
-                continue
-            op = clamp01((s["t1"] - t) / 0.25)
-            if s["label"] is not None:
-                draw_el(canvas, s["label"], PANEL_X - s["label_pad"], LABEL_Y - s["label_pad"], t, s["t0"], 0.3,
-                        "pop", motion, op=op)
-            if s["title_img"] is not None:
-                draw_el(canvas, s["title_img"], PANEL_X - TXT_PAD, TITLE_Y - TXT_PAD, t, s["t0"] + 0.08, 0.4,
-                        "slide", motion, op=op)
-            cnt = self.counts[i]
-            draw_el(canvas, cnt, W - PANEL_X - cnt.width + TXT_PAD, LABEL_Y - TXT_PAD, t, s["t0"], 0.3, "fade",
-                    motion, op=op)
-            for j, ln in enumerate(s["lines"]):
-                cy = LINE_Y0 + j * LINE_PITCH + 34
-                draw_el(canvas, self.bullet, PANEL_X, cy - 20, t, ln["t0"], 0.3, "pop", motion, op=op)
-                draw_el(canvas, ln["img"], PANEL_X + 30 - TXT_PAD, cy - ln["img"].height // 2, t, ln["t0"], 0.35,
-                        "wipe", motion, op=op)
-        return canvas
