@@ -1,0 +1,9 @@
+# 必需：全部模板
+numpy>=1.24
+Pillow>=10.0
+scipy>=1.10
+
+# 可选，按需装（python engine/koubo.py doctor 会告诉你缺什么）
+# onnxruntime>=1.16      # T1 / T2 / T3 抠图
+# requests>=2.28          # 云端转录（ElevenLabs Scribe，需要 ELEVENLABS_API_KEY）
+# faster-whisper>=1.0     # 本地转录

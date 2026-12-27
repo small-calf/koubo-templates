@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+engine/.pydeps/
+models/*.onnx
+models/*.part
+.env
+# 工作目录：转录、抠图、底片、成片
+edit/
