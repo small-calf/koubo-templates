@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""从 ../templates.json 生成 site/templates.js。
+"""从 ../templates.json 生成 docs/templates.js。
 
 用法（在任意目录都可以，路径按脚本位置算）：
-    python site/build.py
+    python docs/build.py
 
 页面用 <script> 读 templates.js，所以用 file:// 直接打开也能拿到数据。
 只用 Python 标准库，兼容 Python 3.9+。

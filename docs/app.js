@@ -220,7 +220,7 @@
   function init() {
     if (!data || !Array.isArray(data.templates)) {
       const notice = byId('notice');
-      notice.textContent = '没有读到模板数据。请先在仓库根目录运行 python site/build.py 生成 site/templates.js，再刷新页面。';
+      notice.textContent = '没有读到模板数据。请先在仓库根目录运行 python docs/build.py 生成 docs/templates.js，再刷新页面。';
       notice.hidden = false;
       byId('example').hidden = true;
       byId('alias-note').hidden = true;

@@ -18,7 +18,7 @@
 | 分屏讲解流 / 分屏 / 上下分屏 / 第四套 / T4 | T4 分屏讲解流 | `templates/t4-split/TEMPLATE.md` | 不要 |
 | 极简字幕流 / 极简 / 字幕流 / 第五套 / T5 | T5 极简字幕流 | `templates/t5-clean/TEMPLATE.md` | 不要 |
 
-机器可读的同一份表在 `templates.json`（含每套的风格、适合 / 不适合的场景）。用户想先看看再选时，让他们打开 `site/index.html`。
+机器可读的同一份表在 `templates.json`（含每套的风格、适合 / 不适合的场景）。用户想先看看再选时，让他们打开 `docs/index.html`。
 
 ## 3. 环境
 
@@ -75,11 +75,11 @@ python engine/koubo.py doctor            # 全绿再往下
 
 ## 6. 出错了
 
-看 `docs/pitfalls.md`。还解决不了就把报错原文告诉用户，不要绕过自检或体检。
+看 `guide/pitfalls.md`。还解决不了就把报错原文告诉用户，不要绕过自检或体检。
 
 ## 7. 维护者：加一套新模板
 
 1. 写 `engine/tpl_tN.py`（继承 `tpl_base.TemplateBase`，或像 `tpl_t5.py` 那样独立实现 `render` / `schedule` / `sub_img`）。
 2. 在 `engine/content.py` 的 `TEMPLATES` / `NAMES` 里注册，在 `engine/check.py` 的 `onscreen_texts` 里加一个分支。
 3. `templates/tN-xxx/` 放 `TEMPLATE.md` 和 `content_example.py`。
-4. `templates.json` 加一条；本文件的路由表和 README 加一行；`python site/build.py` 重新生成页面数据。
+4. `templates.json` 加一条；本文件的路由表和 README 加一行；`python docs/build.py` 重新生成页面数据。

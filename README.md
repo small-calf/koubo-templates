@@ -15,7 +15,7 @@
 | T5 | 极简字幕流 | 原片全屏不动，只加标题、重点词、高亮字幕和进度条 | 不想改画面、赶时间 | 不要 | 约 1–2 分钟 |
 
 每套的风格、适合 / 不适合的场景在 `templates.json`；版式和字段规格在 `templates/<模板>/TEMPLATE.md`。
-预览图和选模板用的页面在 `site/index.html`。
+在线页面：https://small-calf.github.io/koubo-templates/ ，页面源码在 `docs/`。
 
 ## 怎么用
 
@@ -59,8 +59,8 @@ templates.json       5 套模板的注册表（页面和 agent 共用）
 engine/              引擎：统一入口 koubo.py + 各步骤脚本 + 5 套模板的版式
 templates/<模板>/     每套模板的规格 TEMPLATE.md 和内容模块示例
 assets/              字体（SIL OFL）、音效（CC0），附来源
-site/                介绍页面（静态）
-docs/pitfalls.md     踩过的坑
+docs/                介绍页面（静态；GitHub Pages 发布这个目录）
+guide/pitfalls.md    踩过的坑
 ```
 
 ## 许可
