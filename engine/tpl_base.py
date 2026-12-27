@@ -18,7 +18,7 @@ class Template:
     KIND = "T0"
     NAME = ""
     FULL = True
-    AVATAR = (540, 830, 760)      # 头像取景 (中心 x, 中心 y, 边长)，原片像素；内容模块用 AVATAR 覆盖
+    AVATAR = (540, 880, 920)      # 头像取景 (中心 x, 中心 y, 边长)，原片像素；内容模块用 AVATAR 覆盖。边长要装得下整个头
 
     def __init__(self, data, T, opts=None):
         self.c = dict(data or {})

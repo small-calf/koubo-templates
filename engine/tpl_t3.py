@@ -1,8 +1,8 @@
-"""T3 极简科技风：小头像讲解画面。深色底 + 蓝色强调；标题 + 数据行、头像 + 声波、细进度线。
+"""T3 极简科技风：小头像讲解画面。深色底 + 蓝色强调；标题 + 数据行（当前行套细线卡片）、头像面板 + 声波、细进度线（带刻度）。
 
 技法包（锁死）：
   转场节奏  硬切（收尾时数据行直接退场）/ 淡入（0.4 秒）/ 低动效（没有弹跳、没有缩放）
-  动效文字  标题 + 序号数据行 / 当前行高亮（其余变暗）/ 头像 + 声波 / 细进度线
+  动效文字  标题 + 序号数据行 / 当前行套细线卡片（其余变暗）/ 头像面板 + 声波 / 细进度线（带刻度）
   声音      tick / click
 
 内容模块：
@@ -34,8 +34,9 @@ X0, X1 = 90, 990
 KICK_Y, TITLE_Y = 168, 232
 ROW_H, ROW_MAX, LEAD_H = 208, 4, 124
 END_Y = 760
-AV_D, AV_XY = 150, (90, 1392)
-WAVE_X, WAVE_N, WAVE_W, WAVE_GAP = 272, 11, 8, 10
+PANEL = (60, 1410, 1020, 1806)      # 头像面板（左上 x、y，右下 x、y）
+AV_D, AV_XY = 300, (90, 1458)
+WAVE_X, WAVE_N, WAVE_W, WAVE_GAP = 440, 18, 12, 14
 
 
 class T3(Template):
@@ -60,6 +61,9 @@ class T3(Template):
         for y in range(0, H, 120):
             gd.line([0, y, W, y], fill=(255, 255, 255, 9))
         bg.alpha_composite(grid)
+        panel = kit.rrect(PANEL[2] - PANEL[0], PANEL[3] - PANEL[1], 28, (255, 255, 255, 10),
+                          outline=(255, 255, 255, 34), width=2)       # 头像面板
+        bg.alpha_composite(panel, (PANEL[0], PANEL[1]))
         self.bg = bg
         self.kicker = None
         if c.get("kicker"):
@@ -102,7 +106,7 @@ class T3(Template):
             size = self.fit("收尾", e["text"], 96, X1 - X0, "sans", "Bold", floor=56)
             self.end = kit.text_img(e["text"], size, TXT, "sans", "Bold")
             self.end_at = e.get("at")
-        self.ring_img = kit.ring(AV_D + 20, 3, ACC + (170,), track=ACC + (60,))
+        self.ring_img = kit.ring(AV_D + 20, 4, ACC + (170,), track=ACC + (60,))
 
     # ------------------------------------------------------------ 时间
     def _times(self):
@@ -114,6 +118,10 @@ class T3(Template):
         self.end_t = self.t(self.end_at) if self.end is not None else 1e9
         self.count = [kit.text_img("%02d / %02d" % (i + 1, len(self.rows)), 30, MUT, "sans", "Medium")
                       for i in range(len(self.rows))]
+        y0 = self.div_y + 46 + (LEAD_H if self.lead is not None else 0)
+        self.row_h = min(ROW_H, (AV_XY[1] - 40 - y0) // max(1, len(self.rows)))
+        self.row_card = kit.rrect(X1 - X0 + 56, self.row_h - 22, 22, (255, 255, 255, 13),
+                                  outline=ACC + (120,), width=2)        # 当前行的细线卡片
 
     # ------------------------------------------------------------ 画面
     def draw_avatar(self, canvas, frame, n, t, motion):
@@ -129,6 +137,10 @@ class T3(Template):
         kit.paint(canvas, [X0, self.div_y, X1, self.div_y + 2], (255, 255, 255), 0.1)
         gone = prog(t, self.end_t, 0.35) if motion else (1.0 if self.end is not None else 0.0)   # 收尾：数据行退场
         first = self.row_t[0][0] if self.row_t else 1e9
+        cur = -1
+        for i, (t0, _) in enumerate(self.row_t):
+            if t >= t0:
+                cur = i
         y = self.div_y + 46
         if self.lead is not None:                                         # 引子：第一行出现后变暗
             p = prog(t, self.lead_t, 0.4) if motion else 1.0
@@ -136,11 +148,15 @@ class T3(Template):
             if p > 0 and op > 0:
                 kit.paste(canvas, self.lead, X0, y + 14 * (1 - ease_out(p)), p * op)
             y += LEAD_H
-        row_h = min(ROW_H, (AV_XY[1] - 40 - y) // max(1, len(self.rows)))
+        row_h = self.row_h
         for i, (r, (t0, tn)) in enumerate(zip(self.rows, self.row_t)):
             nxt = self.row_t[i + 1][0] if i + 1 < len(self.rows) else 1e9
             dim = prog(t, nxt, 0.4) if motion else 0.0                 # 下一行出现后，这一行变暗
             op = (1 - 0.58 * dim) * (1 - gone)
+            a = (prog(t, t0, 0.35) if motion else (1.0 if i == cur else 0.0)) * (1 - dim) * (1 - gone)
+            if a > 0:                                                   # 当前行：细线卡片 + 左侧强调条
+                kit.paste(canvas, self.row_card, X0 - 28, y - 6, a)
+                kit.paint(canvas, [X0 - 28, y + 16, X0 - 22, y + row_h - 50], ACC, a)   # 两头收在圆角以内
             if op > 0:
                 p = prog(t, t0, 0.4) if motion else 1.0
                 rise = 14 * (1 - ease_out(p))
@@ -153,10 +169,6 @@ class T3(Template):
                     if q > 0:
                         kit.paste(canvas, r["note"], X0 + 106, y + 102 + 8 * (1 - ease_out(q)), q * op)
             y += row_h
-        cur = -1
-        for i, (t0, _) in enumerate(self.row_t):
-            if t >= t0:
-                cur = i
         if cur >= 0 and gone < 1:                                      # 右上角：第几行 / 共几行
             kit.paste(canvas, self.count[cur], X1 - self.count[cur].width, KICK_Y - self.count[cur].height / 2,
                       (1 - gone) * (prog(t, self.row_t[cur][0], 0.4) if motion else 1.0))
@@ -170,12 +182,16 @@ class T3(Template):
         cy = AV_XY[1] + AV_D / 2
         for i in range(WAVE_N):
             w = 0.5 + 0.5 * math.sin(n * (0.31 + 0.05 * i) + i * 2.1)
-            h = 8 + 70 * lvl * w
+            h = 10 + 120 * lvl * w
             x = WAVE_X + i * (WAVE_W + WAVE_GAP)
             kit.paint(canvas, [x, cy - h / 2, x + WAVE_W, cy + h / 2], ACC, 0.45 + 0.55 * lvl)
-        if self.tl is not None:                                         # 细进度线
+        if self.tl is not None:                                         # 细进度线 + 每行一个刻度
             kit.paint(canvas, [0, H - 6, W, H - 2], (255, 255, 255), 0.1)
             kit.paint(canvas, [0, H - 6, W * min(1.0, t / self.tl.out_dur), H - 2], ACC)
+            for t0, _ in self.row_t:
+                if t0 > 0:
+                    x = W * t0 / self.tl.out_dur
+                    kit.paint(canvas, [x - 2, H - 16, x + 2, H - 2], (255, 255, 255), 0.45)
 
     # ------------------------------------------------------------ 声音
     def sfx(self):

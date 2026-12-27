@@ -1,8 +1,8 @@
-"""T4 清爽知识风：小头像讲解画面。亮底 + 青绿强调；章节圆形划像、要点列表擦除揭示、打勾、分段进度。
+"""T4 清爽知识风：小头像讲解画面。亮底 + 青绿强调；章节圆形划像、要点卡片 + 擦除揭示、荧光笔涂重点、打勾、分段进度。
 
 技法包（锁死）：
   转场节奏  圆形划像（每条要点一张章节卡，再缩回成序号圆点）/ 淡入 / 结论条滑入
-  动效文字  要点列表擦除揭示 / 打勾（讲完一条勾一条）/ 分段进度 / 序号圆点
+  动效文字  要点卡片 + 擦除揭示 / 荧光笔涂当前要点 / 打勾（讲完一条勾一条）/ 分段进度 / 序号圆点
   声音      chime / tick / click
 
 内容模块：
@@ -27,6 +27,7 @@ from kit import H, W, ease_io, ease_out, prog
 from tpl_base import Template
 
 ACC = (93, 202, 165)
+HL = (158, 230, 203)              # 荧光笔
 TXT = (22, 33, 30)
 MUT = (104, 120, 115)
 DONE = (168, 182, 177)
@@ -34,10 +35,11 @@ TRACK = (218, 228, 225)
 BG = (245, 248, 247)
 WHITE = (255, 255, 255)
 X0, X1 = 90, 990
-AV_D, AV_XY = 110, (90, 150)
-TITLE_Y = 300
-PTS_Y, PTS_H, PTS_MAX = 520, 224, 4
-BANNER_Y = 1340
+AV_D, AV_XY = 260, (90, 140)
+TITLE_Y = 470
+PTS_Y, PTS_H, PTS_MAX = 690, 200, 4
+BANNER_Y = 1500
+SEG_Y = 262
 EXPAND, HOLD, SHRINK = 0.42, 0.73, 0.36        # 圆形划像：展开 / 停留 / 缩回
 SEG_W, SEG_GAP = 60, 10
 
@@ -54,7 +56,7 @@ class T4(Template):
         self.av_base, self.av_pad = kit.shadowed(kit.disc(AV_D + 16, WHITE + (255,)), blur=14, alpha=55, dy=6,
                                                  color=(20, 40, 34))
         self.av_ring = kit.ring(AV_D + 32, 4, ACC + (255,))
-        self.kicker = kit.text_img(c["kicker"], 32, MUT, "sans", "Medium") if c.get("kicker") else None
+        self.kicker = kit.text_img(c["kicker"], 36, MUT, "sans", "Medium") if c.get("kicker") else None
         self.title = None
         self.title_h = 0
         if c.get("title"):
@@ -68,6 +70,8 @@ class T4(Template):
         pts = list(c.get("points") or [])
         if len(pts) > PTS_MAX:
             self.warn("要点最多 %d 条，现在有 %d 条" % (PTS_MAX, len(pts)))
+        self.block_h = min(PTS_H, (BANNER_Y - 40 - PTS_Y) // max(1, len(pts)))
+        cw, ch = X1 - X0 + 40, self.block_h - 22
         self.pts = []
         for i, p in enumerate(pts[:PTS_MAX]):
             size = self.fit("要点 %d" % (i + 1), p["text"], 64, X1 - X0 - 100, "sans", "Bold", floor=44)
@@ -79,7 +83,8 @@ class T4(Template):
                 img.alpha_composite(text, (98, 8))
                 return img
 
-            live = row(kit.disc(64, ACC + (255,)), kit.text_img(p["text"], size, TXT, "sans", "Bold"))
+            live_t = kit.text_img(p["text"], size, TXT, "sans", "Bold")
+            live = row(kit.disc(64, ACC + (255,)), live_t)
             live.alpha_composite(num, (32 - num.width // 2, 48 - num.height // 2))
             done = row(kit.disc(64, DONE + (255,)), kit.text_img(p["text"], size, DONE, "sans", "Bold"))
             note = None
@@ -92,8 +97,14 @@ class T4(Template):
             ct = kit.text_img(p["text"], cs, WHITE, "sans", "Bold")
             card.alpha_composite(big, (450 - big.width // 2, 0))
             card.alpha_composite(ct, (450 - ct.width // 2, 320))
+            base, cpad = kit.shadowed(kit.rrect(cw, ch, 22, WHITE + (255,)), blur=16, alpha=45, dy=8,
+                                      color=(20, 40, 34))                  # 要点卡片：白底 + 软阴影
+            on, _ = kit.shadowed(kit.rrect(cw, ch, 22, WHITE + (255,), outline=ACC + (255,), width=3), blur=16,
+                                 alpha=45, dy=8, color=(20, 40, 34))      # 当前这条：加一圈强调色
             self.pts.append({"live": live, "done": done, "note": note, "card": card, "at": p.get("at"),
-                             "note_at": p.get("note_at")})
+                             "note_at": p.get("note_at"), "base": base, "on": on, "cpad": cpad,
+                             "hl": kit.highlighter(live_t.width + 28, live_t.height * 0.6, HL, seed=31 + i),
+                             "tw": live_t.width, "th": live_t.height})
         self.banner = None
         if (c.get("end") or {}).get("text"):
             e = c["end"]
@@ -119,7 +130,6 @@ class T4(Template):
         self.lead_t = self.t((self.c.get("lead") or {}).get("at")) if self.lead is not None else None
         self.check_t = [self.pt_t[i + 1][0] if i + 1 < n else self.end_t for i in range(n)]
         self.seg_end = [self.pt_t[i + 1][0] if i + 1 < n else self.end_t for i in range(n)]
-        self.block_h = min(PTS_H, (BANNER_Y - 40 - PTS_Y) // max(1, n))
 
     def draw_avatar(self, canvas, frame, n, t, motion):
         pass                                           # 头像在最上层画（盖在圆形划像上面）
@@ -141,6 +151,14 @@ class T4(Template):
             if rp <= 0:
                 continue
             cp = prog(t, self.check_t[i], 0.3) if motion else 0.0       # 讲完：打勾、变灰
+            bx, by = X0 - 20 - p["cpad"], y - 6 - p["cpad"]
+            kit.paste(canvas, p["base"], bx, by, min(1.0, rp * 2))      # 要点卡片
+            if cp < 1:
+                kit.paste(canvas, p["on"], bx, by, (1 - cp) * min(1.0, rp * 2))
+            hp = prog(t, land + 0.3, 0.45) if motion else 1.0           # 荧光笔：从左往右涂当前要点
+            if hp > 0 and cp < 1:
+                hl = p["hl"] if hp >= 1 else kit.highlighter(p["tw"] + 28, p["th"] * 0.6, HL, seed=31 + i, p=hp)
+                kit.paste(canvas, hl, X0 + 98 - 14, y + 8 + p["th"] * 0.36, 1 - cp)
             img = kit.wipe(p["live"], rp) if rp < 1 else p["live"]
             kit.paste(canvas, img, X0, y, 1 - cp)
             if cp > 0:
@@ -179,10 +197,10 @@ class T4(Template):
         nseg = len(self.pts)                                            # 分段进度
         for i in range(nseg):
             x = X1 - (nseg - i) * (SEG_W + SEG_GAP) + SEG_GAP
-            kit.paint(canvas, [x, 201, x + SEG_W, 209], TRACK)
+            kit.paint(canvas, [x, SEG_Y, x + SEG_W, SEG_Y + 8], TRACK)
             f = prog(t, self.pt_t[i][0], max(0.1, self.seg_end[i] - self.pt_t[i][0])) if motion else 1.0
             if f > 0:
-                kit.paint(canvas, [x, 201, x + SEG_W * f, 209], ACC)
+                kit.paint(canvas, [x, SEG_Y, x + SEG_W * f, SEG_Y + 8], ACC)
 
     def render(self, frame, n, t, motion=True):
         self._frame = frame

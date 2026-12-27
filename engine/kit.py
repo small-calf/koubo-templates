@@ -1,8 +1,10 @@
 """绘图工具箱：字体、文字图、卡片、贴纸、进度环、缓动、推近。只依赖 Pillow + numpy。"""
 import math
+import random
 from functools import lru_cache
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 W, H, FPS = 1080, 1920, 30
@@ -312,3 +314,75 @@ def tint(img, color, a):
 
 
 from PIL import ImageChops  # noqa: E402  （wipe 用）
+
+# ------------------------------------------------------------------ 马克笔（手绘）
+def marker_ring(w, h, color, width=10, seed=1, p=1.0, pad=16, over=0.10, ss=2):
+    """手绘椭圆圈：圈住 w×h 的一块（外扩 pad），左上起笔、收笔压过起点一点；p 是画到哪（0~1）。
+    返回 (图, 边距)：图的四边各有 pad + width 的留白，圈住的位置从 (边距, 边距) 开始。"""
+    m = int(pad + width)
+    W2, H2 = int(w + 2 * m), int(h + 2 * m)
+    img = Image.new("RGBA", (W2 * ss, H2 * ss), (0, 0, 0, 0))
+    if p > 0.02:
+        rnd = random.Random(seed)
+        ph = [rnd.uniform(0, 6.283) for _ in range(3)]
+        n = 96
+        rx, ry = w / 2 + pad, h / 2 + pad
+        cx, cy = W2 / 2, H2 / 2
+        pts = []
+        for i in range(n + 1):
+            u = i / n
+            a = -2.2 + u * 2 * math.pi * (1 + over)
+            k = 1 + 0.035 * math.sin(3 * a + ph[0]) + 0.02 * math.sin(5 * a + ph[1]) + 0.05 * u
+            pts.append((cx + rx * k * math.cos(a), cy + ry * k * math.sin(a)))
+        pts = [(x * ss, y * ss) for x, y in pts[:max(2, int(math.ceil(len(pts) * clamp01(p))))]]
+        d = ImageDraw.Draw(img)
+        fill = tuple(color) + (255,)
+        d.line(pts, fill=fill, width=int(width * ss), joint="curve")
+        r = width * ss / 2
+        for x, y in (pts[0], pts[-1]):                       # 圆头
+            d.ellipse([x - r, y - r, x + r, y + r], fill=fill)
+    return img.resize((W2, H2), Image.LANCZOS), m
+
+
+def marker_line(w, color, width=10, seed=1, p=1.0, amp=3.0, ss=2):
+    """手绘横线：从左往右画，带一点抖动和倾斜；p 是画到哪（0~1）。返回 (图, 上下留白)。"""
+    m = int(width + amp + 4)
+    W2, H2 = int(w), int(2 * m)
+    img = Image.new("RGBA", (W2 * ss, H2 * ss), (0, 0, 0, 0))
+    if p > 0.02:
+        rnd = random.Random(seed)
+        ph = [rnd.uniform(0, 6.283) for _ in range(2)]
+        lift = rnd.uniform(-0.012, 0.012) * w
+        n = max(8, int(w / 14))
+        pts = []
+        for i in range(n + 1):
+            u = i / n
+            y = m + amp * (0.6 * math.sin(u * 5.1 + ph[0]) + 0.4 * math.sin(u * 11.3 + ph[1])) + lift * (u - 0.5)
+            pts.append((u * w, y))
+        pts = [(x * ss, y * ss) for x, y in pts[:max(2, int(math.ceil(len(pts) * clamp01(p))))]]
+        d = ImageDraw.Draw(img)
+        fill = tuple(color) + (255,)
+        d.line(pts, fill=fill, width=int(width * ss), joint="curve")
+        r = width * ss / 2
+        for x, y in (pts[0], pts[-1]):
+            d.ellipse([x - r, y - r, x + r, y + r], fill=fill)
+    return img.resize((W2, H2), Image.LANCZOS), m
+
+
+def highlighter(w, h, color, seed=1, p=1.0, alpha=215):
+    """荧光笔色块：上下边缘毛糙，从左往右涂；p 是涂到哪（0~1）。返回 w×h 的 RGBA 图。"""
+    w, h = max(2, int(w)), max(2, int(h))
+    rnd = random.Random(seed)
+    ph = [rnd.uniform(0, 6.283) for _ in range(4)]
+    xs = np.arange(w, dtype=np.float64)
+    ys = np.arange(h, dtype=np.float64)[:, None]
+    u = xs / w
+    top = 0.08 * h + 0.05 * h * np.sin(u * 7.0 + ph[0]) + 0.025 * h * np.sin(u * 17.0 + ph[1])
+    bot = 0.92 * h + 0.05 * h * np.sin(u * 6.0 + ph[2]) + 0.025 * h * np.sin(u * 19.0 + ph[3])
+    a = np.clip(np.minimum(ys - top[None, :], bot[None, :] - ys) / 2.5 + 0.5, 0, 1)
+    a = a * np.clip((w * clamp01(p) - xs) / 18.0, 0, 1)[None, :]
+    out = np.zeros((h, w, 4), np.uint8)
+    out[..., :3] = tuple(color)
+    out[..., 3] = (a * alpha).astype(np.uint8)
+    return Image.fromarray(out)
+

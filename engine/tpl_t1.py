@@ -1,8 +1,8 @@
-"""T1 快剪热浪风：人物全景。跳切 + punch in 放大 + 白闪；逐词弹出字幕、关键词变黄加下划线、关键词处定格配描边大字。
+"""T1 快剪热浪风：人物全景。跳切 + punch in 放大 + 白闪；逐词弹出字幕、关键词变黄加下划线、关键词处定格配描边大字、头顶贴纸卡 + 马克笔圈。
 
 技法包（锁死）：
   转场节奏  跳切 / punch in 放大 / 白闪 / 关键词定格（停一拍）
-  动效文字  逐词弹出字幕 / 白字黑边 / 关键词变黄加下划线 / 定格描边大字 / 左上标签 + 底部进度条
+  动效文字  逐词弹出字幕 / 白字黑边 / 关键词变黄加下划线 / 定格描边大字 / 头顶贴纸卡 + 马克笔圈 / 左上标签 + 底部进度条（带章节刻度）
   声音      whoosh / pop / impact / BGM ducking
 
 内容模块：
@@ -12,9 +12,12 @@ T1 = {
     "hook_out": "你要真用过就知道",                 # 这句话开头大字报退场（期间不压字幕）
     "kw": ["很大的", "同音字", "人名", "专业词汇", "一个字都不会错"],   # 字幕里变黄加下划线的词（文案原文）
     "freeze": [("同音字", "同音字"), ("人名", "人名"), ("专业词汇", "专业词汇")],   # 定格大字 (文字, cue)，最多 4 个
+    "cards": [("同音字", "第一种"), ("人名", "第二种"), ("专业词汇", "第三种")],   # 头顶贴纸卡 (文字, cue)，最多 4 张；讲到下一张时换下一张
 }
 """
 import math
+
+from PIL import Image, ImageDraw
 
 import align
 import kit
@@ -29,6 +32,8 @@ SUB_Y, SUB_W, SUB_MAX, SUB_MIN = 1452, 1000, 88, 52
 HOOK_BOTTOM, HOOK_MAX, HOOK_W = 1500, 118, 960
 FREEZE_Y, FREEZE_MAX, FREEZE_W = 1120, 236, 980
 TAG_XY = (72, 150)
+CARD_Y, CARD_W = 300, 760          # 头顶贴纸卡的中心高度 / 最大宽度
+CARD_ROT = (-2.5, 2.0, -2.0, 2.5)
 NEAR = 1.13                    # 近景放大倍数
 FREEZE_DUR = 0.7               # 定格秒数
 JUMP = {"max_gap": 0.20, "keep": 0.08, "head": 0.12, "tail": 0.35}
@@ -69,6 +74,26 @@ class T1(Template):
         if c.get("tag"):
             size = self.fit("标签", c["tag"], 38, 700, "sans", "Bold", floor=28)
             self.tag = kit.text_img(c["tag"], size, WHITE, "sans", "Bold", stroke=5, stroke_fill=BLACK)
+        cards = list(c.get("cards") or [])
+        if len(cards) > 4:
+            self.warn("头顶卡片最多 4 张，现在有 %d 张" % len(cards))
+        self.cards = []
+        for i, (txt, cue) in enumerate(cards[:4]):               # 头顶贴纸卡：白底黑边 + 硬阴影 + 序号色块
+            size = self.fit("头顶卡片", txt, 62, CARD_W - 190, "sans", "Black", floor=40)
+            t = kit.text_img(txt, size, BLACK, "sans", "Black")
+            chip = kit.text_img("%02d" % (i + 1), 34, WHITE, "sans", "Black")
+            cw, ch = max(t.width + 170, 330), max(t.height + 60, 124)
+            layer = Image.new("RGBA", (cw + 40, ch + 40), (0, 0, 0, 0))
+            d = ImageDraw.Draw(layer)
+            d.rounded_rectangle([30, 30, 30 + cw, 30 + ch], 24, fill=BLACK + (255,))
+            d.rounded_rectangle([20, 20, 20 + cw, 20 + ch], 24, fill=WHITE + (255,), outline=BLACK + (255,), width=7)
+            d.rounded_rectangle([44, 20 + ch // 2 - 28, 124, 20 + ch // 2 + 28], 14, fill=CORAL + (255,))
+            layer.alpha_composite(chip, (84 - chip.width // 2, 20 + ch // 2 - chip.height // 2))
+            tx, ty = 144, 20 + (ch - t.height) // 2
+            layer.alpha_composite(t, (tx, ty))
+            rot = CARD_ROT[i % len(CARD_ROT)]
+            self.cards.append({"img": layer.rotate(rot, expand=True, resample=Image.BICUBIC), "cue": cue, "rot": rot,
+                               "size": layer.size, "tw": t.width, "th": t.height, "tx": tx, "ty": ty, "seed": 11 + i})
 
     # ------------------------------------------------------------ 时间
     def cuts(self):
@@ -78,6 +103,8 @@ class T1(Template):
         self.face = self.o.get("face") or (540, 800)
         self.shots = []                 # (成片开始, 成片结束, 放大倍数, 白闪强度)
         self.holds = []
+        self.card_t = [self.t(cd["cue"]) for cd in self.cards] if self.tl is not None else \
+            [-1e9] + [1e9] * (len(self.cards) - 1)          # 不管时间（--all）：只看第一张
         if self.tl is None:
             self.shots = [(-1e9, 1e9, NEAR, 0.0)]
             return
@@ -209,12 +236,35 @@ class T1(Template):
                 a = max(a, 0.9 * (1 - (t - h[1]) / 0.14) ** 2)
         return kit.tint(canvas, WHITE, a)
 
+    def _card(self, canvas, i, t, motion):
+        cd = self.cards[i]
+        t0 = self.card_t[i]
+        t1 = self.card_t[i + 1] if i + 1 < len(self.cards) else 1e9
+        if t < t0 or t >= t1:
+            return
+        img = cd["img"]
+        x, y = 540 - img.width / 2, CARD_Y - img.height / 2
+        p = prog(t, t0, 0.18) if motion else 1.0
+        if p < 1:                                            # 砸下来
+            im, (dx, dy) = kit.scaled(img, 1.55 - 0.55 * ease_out(p))
+            kit.paste(canvas, im, x + dx, y + dy, min(1.0, p * 2.5))
+            return
+        kit.paste(canvas, img, x, y)
+        q = prog(t, t0 + 0.22, 0.34) if motion else 1.0       # 落定后：马克笔圈住关键词
+        if q > 0:
+            ring, rm = kit.marker_ring(cd["tw"], cd["th"], YELLOW, width=9, seed=cd["seed"], pad=12, p=q)
+            rl = Image.new("RGBA", cd["size"], (0, 0, 0, 0))
+            kit.paste(rl, ring, cd["tx"] - rm, cd["ty"] - rm)
+            kit.paste(canvas, rl.rotate(cd["rot"], expand=True, resample=Image.BICUBIC), x, y)
+
     def _draw(self, canvas, n, t, motion):
         if self.tag is not None:
             p = prog(t, 0.15, 0.3) if motion else 1.0
             if p > 0:
                 kit.paste(canvas, self.tag, TAG_XY[0] + 24, TAG_XY[1] - self.tag.height / 2, p)
                 kit.paint(canvas, [TAG_XY[0], TAG_XY[1] - 24, TAG_XY[0] + 9, TAG_XY[1] + 24], CORAL, p)
+        for i in range(len(self.cards)):
+            self._card(canvas, i, t, motion)
         if self.hook:
             t_out = self.t(self.c["hook_out"]) if (self.c.get("hook_out") and self.tl) else 1e9
             for img, cue, y in self.hook:
@@ -242,9 +292,13 @@ class T1(Template):
             im, (ox, oy) = kit.scaled(img, s)
             kit.paste(canvas, im, 540 - img.width / 2 + ox + dx, FREEZE_Y - img.height / 2 + oy + dy)
         self._subs(canvas, t, motion)
-        if self.tl is not None:                              # 底部进度条
+        if self.tl is not None:                              # 底部进度条 + 章节刻度
             kit.paint(canvas, [0, H - 8, W, H], WHITE, 0.24)
             kit.paint(canvas, [0, H - 8, W * min(1.0, t / self.tl.out_dur), H], CORAL)
+            for t0 in self.card_t:
+                if t0 > 0:
+                    x = W * t0 / self.tl.out_dur
+                    kit.paint(canvas, [x - 2, H - 16, x + 2, H - 8], WHITE, 0.8)
 
     # ------------------------------------------------------------ 声音
     def sfx(self):
@@ -255,6 +309,7 @@ class T1(Template):
         out += [(o0, "whoosh", -15) for o0, _, _, flash in self.shots[1:] if flash]
         for h in self.holds:
             out += [(h[0], "impact", -7), (h[1], "whoosh", -15)]
+        out += [(t0, "pop", -17) for t0 in self.card_t if t0 > 0]
         for s in self.subs:                                  # 每条带关键词的字幕响一声 pop
             first = next((tok["t"] for tok in s.get("toks", []) if tok["kw"]), None)
             if first is not None and not s.get("hide"):
@@ -265,4 +320,5 @@ class T1(Template):
         out = [(None, "标签", 0.15)] if self.tag is not None else []
         out += [("大字报", "大字报 %d" % (i + 1), self.t(cue)) for i, (_, cue, _) in enumerate(self.hook)]
         out += [("定格", "定格 %d" % (i + 1), self.t(cue)) for i, (_, cue) in enumerate(self.freeze)]
+        out += [("卡片", "卡片 %d" % (i + 1), self.card_t[i]) for i in range(len(self.cards))]
         return out
