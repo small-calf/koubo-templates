@@ -51,6 +51,15 @@ def load() -> dict:
         missing = [key for key in TEMPLATE_FIELDS if key not in tpl]
         if missing:
             fail("第 %d 套模板缺少字段：%s" % (index, ", ".join(missing)))
+        # gallery 可省；给了就是一组 {src, label}，页面在主图下面放缩略图
+        gallery = tpl.get("gallery", [])
+        if not isinstance(gallery, list):
+            fail("第 %d 套模板的 gallery 必须是数组" % index)
+        for shot in gallery:
+            if not isinstance(shot, dict) or not isinstance(shot.get("src"), str) or not shot["src"].strip():
+                fail("第 %d 套模板的 gallery 每一项都要有 src" % index)
+            if "label" in shot and not isinstance(shot["label"], str):
+                fail("第 %d 套模板的 gallery 的 label 必须是字符串" % index)
     return data
 
 

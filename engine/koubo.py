@@ -3,7 +3,7 @@
     python engine/koubo.py <命令> [参数]
 
   doctor       查环境：ffmpeg、Python 依赖、字体、抠图模型、转录密钥
-  model        下载抠图模型（T1–T3 用；T4 / T5 不用）
+  model        下载抠图模型（T1–T3 用；T4–T7 不用）
   init         按模板生成内容模块骨架（填好字幕全文和分条，画面文字留给 agent 填）
   transcribe   词级转录
   matte        抠图（T1–T3）
@@ -31,8 +31,10 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True          # 不在仓库里留 __pycache__
 
-TEMPLATE_DIRS = {"T1": "t1-card", "T2": "t2-bomb", "T3": "t3-stage", "T4": "t4-split", "T5": "t5-clean"}
-TEMPLATE_NAMES = {"T1": "卡片讲解流", "T2": "重点轰炸流", "T3": "剧场流", "T4": "分屏讲解流", "T5": "极简字幕流"}
+TEMPLATE_DIRS = {"T1": "t1-card", "T2": "t2-bomb", "T3": "t3-stage", "T4": "t4-split", "T5": "t5-clean",
+                 "T6": "t6-quote", "T7": "t7-chat"}
+TEMPLATE_NAMES = {"T1": "卡片讲解流", "T2": "重点轰炸流", "T3": "剧场流", "T4": "分屏讲解流", "T5": "极简字幕流",
+                  "T6": "金句大字流", "T7": "对话问答流"}
 NEEDS_MATTE = ("T1", "T2", "T3")
 NEEDS_PLATES = ("T1", "T2")
 STRONG = set("。！？；.!?;\n")
@@ -51,7 +53,9 @@ def call(mod_name, argv):
 
 def template_of(content_path):
     """内容模块里的 TEMPLATE = "T1"。"""
-    m = re.search(r"^TEMPLATE\s*=\s*[\"'](T[1-5])[\"']", Path(content_path).read_text(encoding="utf-8"), re.M)
+    if not Path(content_path).exists():
+        raise SystemExit("内容模块不存在：%s" % content_path)
+    m = re.search(r"^TEMPLATE\s*=\s*[\"'](T[1-7])[\"']", Path(content_path).read_text(encoding="utf-8"), re.M)
     if not m:
         raise SystemExit("%s 里没找到 TEMPLATE = \"T1\" 这样的行" % content_path)
     return m.group(1)
@@ -101,6 +105,20 @@ def doctor(argv):
     return 0 if ok else 1
 
 
+AFTER = set("的了着呢吧啊嘛哦呀是")
+BEFORE = set("我你这他她它那今明如因所但而其就都也还又才不没别要会能可让把被给在从到对为和跟比像按用靠先再最很更已正只每各另")
+
+
+def _natural_cut(s, hard):
+    """一句没有标点又超过 hard 个字：在靠近上限的地方找一个断得自然的位置（落在"的 / 了"后面，或"我 / 你 / 就"前面）。"""
+    for k in range(hard, hard - 5, -1):
+        if k < 3 or len(s) - k < 3:
+            continue
+        if s[k - 1] in AFTER or s[k] in BEFORE:
+            return k
+    return hard if len(s) - hard >= 3 else len(s) - 3
+
+
 # ---------------------------------------------------------------- init
 def split_cues(text, soft=12, hard=15):
     """把文案按标点切成字幕分条：每条 ≤ 15 个字，去标点后拼起来等于全文。
@@ -122,9 +140,10 @@ def split_cues(text, soft=12, hard=15):
     if cur:
         clauses.append(cur)
     units, i = [], 0
-    while i < len(clauses):                 # 很短的句子（≤ 3 个字）先和后一句绑在一起
+    while i < len(clauses):                 # 很短的引导句（"第一，"）先和后一句绑在一起
         u = clauses[i]
-        if n(u) <= 3 and i + 1 < len(clauses) and n(u) + n(clauses[i + 1]) <= hard:
+        if (n(u) <= 3 and i + 1 < len(clauses) and u[-1] not in STRONG
+                and n(u) + n(clauses[i + 1]) <= hard):
             u += clauses[i + 1]
             i += 1
         units.append(u)
@@ -134,9 +153,13 @@ def split_cues(text, soft=12, hard=15):
         if not buf:
             buf = u
             continue
-        fits = n(buf) + n(u) <= soft
-        lead = n(u) <= 4 and n(buf) >= 6               # 短引导句不往长句后面接
-        sent = u[-1] in STRONG and n(u) > 4             # 完整的一句不接在别的句子后面
+        nb, nu = n(buf), n(u)
+        if nu <= 3 and u[-1] in STRONG and nb + nu <= hard:   # 短句收尾（"是不是？"）：接在前一句后面
+            buf += u
+            continue
+        fits = nb + nu <= soft
+        lead = nu <= 4 and nb >= 6                          # 短引导句不往长句后面接
+        sent = u[-1] in STRONG and nu > 4                    # 完整的一句不接在别的句子后面
         if fits and not lead and not sent:
             buf += u
         else:
@@ -146,9 +169,10 @@ def split_cues(text, soft=12, hard=15):
         cues.append(buf)
     out = []
     for c in cues:
-        while n(c) > hard:                              # 整句没标点又超长：硬切
-            out.append(c[:hard])
-            c = c[hard:]
+        while n(c) > hard:                              # 整句没标点又超长：挑一个断得自然的位置
+            cut = _natural_cut(c, hard)
+            out.append(c[:cut])
+            c = c[cut:]
         out.append(c)
     return [c.strip().rstrip("".join(P)) for c in out if align.strip_punct(c)]     # 字幕尾巴上的标点不带进画面
 
@@ -159,7 +183,7 @@ def _py_lines(items, indent="    "):
 
 def init(argv):
     ap = argparse.ArgumentParser(prog="koubo.py init")
-    ap.add_argument("--template", required=True, choices=sorted(TEMPLATE_DIRS))
+    ap.add_argument("--template", required=True, choices=sorted(TEMPLATE_DIRS), help="T1–T7")
     ap.add_argument("--video", required=True, help="口播视频（只用来取默认名字）")
     ap.add_argument("--text", required=True, help="字幕文案文件（UTF-8）；- 表示从标准输入读")
     ap.add_argument("--edit-dir", required=True)

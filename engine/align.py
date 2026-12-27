@@ -81,19 +81,20 @@ def t_of(phrase, ct, user_text, which=0, edge="start"):
 
 
 def build_subtitles(ct, user_text, cues):
-    """字幕分条 → [{text, start, end}]。分条必须按顺序拼出 USER_TEXT。"""
+    """字幕分条 → [{text, start, end}]。分条必须按顺序拼出 USER_TEXT。
+
+    每条至少显示 0.5 秒，但绝不压到下一条：短句说到一半下一条就来了时，这一条提前收掉。
+    """
     out, cur, spans = [], 0, []
     for cue in cues:
         pos = user_text.index(cue, cur)
         spans.append((pos, pos + len(cue)))
         cur = pos + len(cue)
+    idxs = [[i for i in range(a, b) if i in ct] for a, b in spans]
     for k, (a, b) in enumerate(spans):
-        idxs = [i for i in range(a, b) if i in ct]
-        st = ct[idxs[0]]
-        en = ct[idxs[-1]] + 0.35
-        if k + 1 < len(spans):
-            nxt = [i for i in range(spans[k + 1][0], spans[k + 1][1]) if i in ct]
-            if nxt:
-                en = min(en, ct[nxt[0]] - 0.04)
-        out.append({"text": user_text[a:b], "start": st, "end": max(en, st + 0.5)})
+        st = ct[idxs[k][0]]
+        en = max(ct[idxs[k][-1]] + 0.35, st + 0.5)
+        if k + 1 < len(spans) and idxs[k + 1]:
+            en = min(en, ct[idxs[k + 1][0]] - 0.04)
+        out.append({"text": user_text[a:b], "start": st, "end": en})
     return out

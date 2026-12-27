@@ -58,6 +58,14 @@ def onscreen_texts(kind, d):
             add(n + "标题", sec.get("title"))
             for j, ln in enumerate(sec.get("lines") or []):
                 add("%s第 %d 行" % (n, j + 1), _first(ln))
+    elif kind == "T6":
+        for i, pg in enumerate(d.get("pages") or []):
+            if not isinstance(pg, dict):
+                continue
+            add("第 %d 页" % (i + 1), pg.get("text"))
+    elif kind == "T7":
+        for i, q in enumerate(d.get("q") or []):
+            add("问题 %d" % (i + 1), q)
     elif kind == "T5":
         add("标题", d.get("title"))
         for i, k in enumerate(d.get("kw") or []):
@@ -79,10 +87,11 @@ def onscreen_texts(kind, d):
     return out
 
 
-def text_hints(kind, d, user_text):
+def text_hints(kind, d, user_text, warnings=()):
     """画面文字的两类提示（不是问题）：同一句话放了两处；内容文字不是文案原文里的连续几个字。"""
     texts = [t for t in onscreen_texts(kind, d) if t[2] and not t[0].startswith("高亮短语")]   # 高亮短语是字幕样式，不算重复
     flat = content.align.strip_punct(user_text)
+    warned = "".join(content.align.strip_punct(w) for w in warnings)      # 模板已经报过问题的文字不再重复提示
     out = []
     for i, (n1, t1, _) in enumerate(texts):
         a1 = content.align.strip_punct(t1)
@@ -91,7 +100,7 @@ def text_hints(kind, d, user_text):
             if a1 in a2 or a2 in a1:
                 out.append("画面文字重复：%s「%s」和 %s「%s」是同一句话，观众会看两遍：二选一" % (n1, t1, n2, t2))
     for name, txt, _ in texts:
-        if content.align.strip_punct(txt) not in flat:
+        if content.align.strip_punct(txt) not in flat and content.align.strip_punct(txt) not in warned:
             out.append("%s「%s」不是文案原文里的连续几个字（是概括出来的）：能用原文就用原文" % (name, txt))
     return out
 
@@ -134,7 +143,7 @@ def main():
     hints = list(tpl.notes)
     for n in tpl.notes:
         print("  ·  " + n)
-    for h in text_hints(S.kind, S.data, C.USER_TEXT):
+    for h in text_hints(S.kind, S.data, C.USER_TEXT, tpl.warnings):
         print("  ·  " + h)
         hints.append(h)
     for w in tpl.warnings:

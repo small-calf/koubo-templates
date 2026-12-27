@@ -67,27 +67,91 @@
     return ok;
   }
 
-  function createPreview(tpl) {
+  // 图集：gallery 里每一项是一张示例图（src + label）；没有 gallery 就退回单张 preview
+  function toShots(tpl) {
+    const shots = [];
+    (Array.isArray(tpl.gallery) ? tpl.gallery : []).forEach((item) => {
+      if (!item || typeof item.src !== 'string' || item.src.trim() === '') return;
+      shots.push({ src: item.src.trim(), label: typeof item.label === 'string' ? item.label.trim() : '' });
+    });
+    if (!shots.length && typeof tpl.preview === 'string' && tpl.preview.trim() !== '') {
+      shots.push({ src: tpl.preview.trim(), label: '' });
+    }
+    return shots;
+  }
+
+  function createGallery(tpl) {
     const figure = el('figure', 'preview');
     const placeholder = el('div', 'preview__ph');
     placeholder.appendChild(el('span', 'preview__icon'));
     placeholder.appendChild(el('span', 'preview__label', '预览图待补'));
     figure.appendChild(placeholder);
 
-    const src = typeof tpl.preview === 'string' ? tpl.preview.trim() : '';
-    if (!src) {
+    const main = el('div', 'preview__main');
+    const link = el('a', 'preview__link');
+    link.target = '_blank';
+    link.rel = 'noopener';
+    const img = el('img', 'preview__img');
+    img.decoding = 'async';
+    link.appendChild(img);
+    main.appendChild(link);
+    figure.appendChild(main);
+
+    const cap = el('figcaption', 'preview__cap');
+    figure.appendChild(cap);
+
+    const shots = toShots(tpl);
+    if (!shots.length) {
       figure.classList.add('is-missing');
+      cap.hidden = true;
       return figure;
     }
 
+    const buttons = [];
+    function show(i) {
+      const shot = shots[i];
+      img.alt = tpl.name + (shot.label ? '：' + shot.label : ' 预览图');
+      link.href = shot.src;
+      link.title = '打开原图';
+      cap.textContent = shot.label;
+      cap.hidden = !shot.label;
+      buttons.forEach((button, k) => button.setAttribute('aria-pressed', k === i ? 'true' : 'false'));
+      img.src = shot.src;
+    }
     // 先挂好 load / error，再设 src，避免出现破图图标
-    const img = el('img', 'preview__img');
-    img.alt = tpl.name + ' 预览图';
-    img.decoding = 'async';
     img.addEventListener('load', () => figure.classList.remove('is-missing'));
     img.addEventListener('error', () => figure.classList.add('is-missing'));
-    figure.appendChild(img);
-    img.src = src;
+
+    if (shots.length > 1) {
+      const thumbs = el('div', 'preview__thumbs');
+      thumbs.setAttribute('role', 'group');
+      thumbs.setAttribute('aria-label', tpl.name + ' 的示例图');
+      shots.forEach((shot, i) => {
+        const name = shot.label || '示例图 ' + (i + 1);
+        const button = el('button', 'preview__thumb');
+        button.type = 'button';
+        button.title = name;
+        button.setAttribute('aria-label', name);
+        const thumb = el('img');
+        thumb.src = shot.src;
+        thumb.alt = '';
+        thumb.loading = 'lazy';
+        thumb.decoding = 'async';
+        button.appendChild(thumb);
+        button.addEventListener('click', () => show(i));
+        button.addEventListener('keydown', (event) => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          const next = (i + (event.key === 'ArrowRight' ? 1 : shots.length - 1)) % shots.length;
+          buttons[next].focus();
+          show(next);
+        });
+        buttons.push(button);
+        thumbs.appendChild(button);
+      });
+      figure.appendChild(thumbs);
+    }
+    show(0);
     return figure;
   }
 
@@ -155,7 +219,7 @@
     const card = el('article', 'card');
     const titleId = 'tpl-' + String(tpl.id).replace(/[^\w-]/g, '');
     card.setAttribute('aria-labelledby', titleId);
-    card.appendChild(createPreview(tpl));
+    card.appendChild(createGallery(tpl));
 
     const body = el('div', 'card__body');
     const head = el('header', 'card__head');

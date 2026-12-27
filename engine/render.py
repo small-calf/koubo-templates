@@ -1,4 +1,4 @@
-"""口播模板渲染入口（T1–T5）：口播视频 + 抠图 + 底片 + 内容模块 → 成片（或几帧拼图）。
+"""口播模板渲染入口（T1–T7）：口播视频 + 抠图 + 底片 + 内容模块 → 成片（或几帧拼图）。
 
     python render.py --content content_xxx.py --base <口播视频> --transcript <词级转录.json> \
         --matte <matte.mkv> --plates <底片目录> --out <成片.mp4>
@@ -7,8 +7,8 @@
     python render.py ... --all --sheet 1 --sheet-out verify/all.jpg          # 不管时间，所有元素都在（看完整版式）
     python render.py ... --static                                            # 不要入场动画（版式审核）
 
-内容模块要提供：TEMPLATE（"T1" / "T2" / "T3" / "T4"）、USER_TEXT、SUB_CUES，以及和 TEMPLATE 同名的那套内容（见 content_example.py）。
-T4 分屏讲解流 / T5 极简字幕流：不用 --matte / --plates，不配音效。
+内容模块要提供：TEMPLATE（"T1" … "T7"）、USER_TEXT、SUB_CUES，以及和 TEMPLATE 同名的那套内容（见 content_example.py）。
+T4 分屏讲解流 / T5 极简字幕流 / T6 金句大字流 / T7 对话问答流：不用 --matte / --plates，不配音效。
 可选：ROW0 / ROW1（半身取景的原片行范围）、PAD（肩膀补边）、POSE = {"T1": (S, X, Y, STROKE, FADE), ...}。
 成片：1080x1920、30fps、H.264 High、bt709、关键帧间隔 2 秒、faststart；原声保留，响度归到 -14 LUFS、真峰值不超过 -1 dBTP。
 """
@@ -163,8 +163,8 @@ def main():
     S = content.Setup(args.content, args.transcript, args.base, args.plates, args.all)
     if args.dump:
         return dump(S)
-    if not args.matte and S.kind not in ("T4", "T5"):
-        raise SystemExit("渲染要 --matte（先跑 matte.py 抠图）；T4 分屏讲解流 / T5 极简字幕流不用抠图")
+    if not args.matte and S.kind not in content.NO_MATTE:
+        raise SystemExit("渲染要 --matte（先跑 matte.py 抠图）；%s 不用抠图" % "、".join(content.NAMES[k] for k in content.NO_MATTE))
     if args.sheet and not args.sheet_out:
         raise SystemExit("--sheet 要配 --sheet-out")
     if not args.sheet and not args.out:

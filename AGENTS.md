@@ -17,6 +17,8 @@
 | 剧场流 / 舞台流 / 第三套 / T3 | T3 剧场流 | `templates/t3-stage/TEMPLATE.md` | 要 |
 | 分屏讲解流 / 分屏 / 上下分屏 / 第四套 / T4 | T4 分屏讲解流 | `templates/t4-split/TEMPLATE.md` | 不要 |
 | 极简字幕流 / 极简 / 字幕流 / 第五套 / T5 | T5 极简字幕流 | `templates/t5-clean/TEMPLATE.md` | 不要 |
+| 金句大字流 / 金句 / 大字流 / 第六套 / T6 | T6 金句大字流 | `templates/t6-quote/TEMPLATE.md` | 不要 |
+| 对话问答流 / 对话 / 问答 / 第七套 / T7 | T7 对话问答流 | `templates/t7-chat/TEMPLATE.md` | 不要 |
 
 机器可读的同一份表在 `templates.json`（含每套的风格、适合 / 不适合的场景）。用户想先看看再选时，让他们打开 `docs/index.html`。
 
@@ -56,7 +58,7 @@ python engine/koubo.py doctor            # 全绿再往下
    - 按时间出元素：
      `python engine/koubo.py run --video V --content C --edit-dir E --sheet 2,8,15,30 --sheet-out E/verify/t.jpg`
    - 用读图工具看：人物有没有被文字压住、字幕有没有压脸、卡片 / 面板 / 便签有没有出框、关键字有没有出画。有问题改内容模块重出。
-   - T1–T3 第一次跑这一步会先抠图（CPU 约 1 帧/秒，60 秒口播约半小时），放后台跑，等它结束。
+   - T1–T3 第一次跑这一步会先抠图（纯 CPU 约 3 帧/秒，50 秒口播约 8 分钟），放后台跑，等它结束。
 
 5. **整条渲染 + 体检**
    `python engine/koubo.py run --video V --content C --edit-dir E`
@@ -82,4 +84,5 @@ python engine/koubo.py doctor            # 全绿再往下
 1. 写 `engine/tpl_tN.py`（继承 `tpl_base.TemplateBase`，或像 `tpl_t5.py` 那样独立实现 `render` / `schedule` / `sub_img`）。
 2. 在 `engine/content.py` 的 `TEMPLATES` / `NAMES` 里注册，在 `engine/check.py` 的 `onscreen_texts` 里加一个分支。
 3. `templates/tN-xxx/` 放 `TEMPLATE.md` 和 `content_example.py`。
-4. `templates.json` 加一条；本文件的路由表和 README 加一行；`python docs/build.py` 重新生成页面数据。
+4. `templates.json` 加一条（`gallery` 放页面示例图）；本文件的路由表和 README 加一行；`python docs/build.py` 重新生成页面数据。
+5. 页面示例图用 `python tools/make_previews.py --spec <spec.json>` 从样片导出（格式见脚本开头的说明）。

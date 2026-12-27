@@ -22,7 +22,7 @@ from tpl_core import (ACCENT, INK, MUTED, WHITE, chip, draw_el, font, rcard, tex
 
 CARD_X, CARD_Y, CARD_W, CARD_H = 60, 100, 960, 1050
 ROW_TOP, ROW_BOTTOM = 215, 1010     # 卡片正文区（相对卡片顶边）
-TXT_X, LAB_X = 130, 240             # 没有标签 / 有标签时正文的左边距（相对卡片左边）
+TXT_X, LAB_X, LAB_GAP = 130, 240, 10  # 没有标签 / 有标签时正文的左边距（相对卡片左边）；标签超过两个字就按实际宽度往右让
 MAX_ROWS = 3
 
 
@@ -66,6 +66,7 @@ class T1(TemplateBase):
             self.warn("卡片正文 %d 行：只画前三行（卡片上的字别超过三行）" % len(rows))
             rows = rows[:MAX_ROWS]
         items = [("row", r) for r in rows] + ([("ghost", c["ghost"])] if c.get("ghost") else [])
+        lab_w = max([text_w(r["label"], font(50, "Bold")) for kind, r in items if kind == "row" and r.get("label")] or [0])
         built = []
         for kind, r in items:
             if kind == "ghost":
@@ -75,7 +76,7 @@ class T1(TemplateBase):
                 built.append({"kind": "ghost", "h": img.height, "img": img, "strike": st, "r": r})
                 continue
             lab = text_img(r["label"], 50, MUTED, "Bold") if r.get("label") else None
-            x0 = LAB_X if lab else TXT_X
+            x0 = max(LAB_X, TXT_X + lab_w + LAB_GAP) if lab else TXT_X
             avail = cw - x0 - 40
             b = {"kind": "row", "label": lab, "r": r, "x0": x0}
             if r.get("chips"):

@@ -19,9 +19,14 @@ from tpl_t2 import T2  # noqa: E402
 from tpl_t3 import T3  # noqa: E402
 from tpl_t4 import T4  # noqa: E402
 from tpl_t5 import T5  # noqa: E402
+from tpl_t6 import T6  # noqa: E402
+from tpl_t7 import T7  # noqa: E402
 
-TEMPLATES = {"T1": T1, "T2": T2, "T3": T3, "T4": T4, "T5": T5}
-NAMES = {"T1": "卡片讲解流", "T2": "重点轰炸流", "T3": "剧场流", "T4": "分屏讲解流", "T5": "极简字幕流"}
+TEMPLATES = {"T1": T1, "T2": T2, "T3": T3, "T4": T4, "T5": T5, "T6": T6, "T7": T7}
+NAMES = {"T1": "卡片讲解流", "T2": "重点轰炸流", "T3": "剧场流", "T4": "分屏讲解流", "T5": "极简字幕流",
+         "T6": "金句大字流", "T7": "对话问答流"}
+NO_MATTE = ("T4", "T5", "T6", "T7")           # 不抠图的模板
+OWN_SUBS = ("T5", "T6", "T7")                 # 字幕由模板自己画（高亮 / 大字 / 气泡），不压通用胶囊
 
 
 def load_module(path):
@@ -53,7 +58,7 @@ class Setup:
         self.C = C = load_module(content)
         kind = getattr(C, "TEMPLATE", None)
         if kind not in TEMPLATES:
-            raise SystemExit("内容模块的 TEMPLATE 只能是 T1 / T2 / T3 / T4 / T5，现在是 %r" % (kind,))
+            raise SystemExit("内容模块的 TEMPLATE 只能是 %s，现在是 %r" % (" / ".join(TEMPLATES), kind))
         if not getattr(C, "USER_TEXT", "") or not getattr(C, "SUB_CUES", None):
             raise SystemExit("内容模块要有 USER_TEXT（字幕全文）和 SUB_CUES（字幕分条）")
         self.kind = kind
@@ -80,7 +85,7 @@ class Setup:
         self.tpl = TEMPLATES[kind](imgs, None if final_only else self.T, self.data, pose, self.dur)
         self.subs = align.build_subtitles(self.ct, C.USER_TEXT, C.SUB_CUES)
         for s in self.subs:
-            s["img"] = None if kind == "T5" else sub_capsule(s["text"])
+            s["img"] = None if kind in OWN_SUBS else sub_capsule(s["text"])
         if hasattr(self.tpl, "bind"):
             self.tpl.bind(self.subs, C.USER_TEXT, self.ct)
         self.cues = {}
